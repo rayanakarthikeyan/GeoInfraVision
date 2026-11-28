@@ -1,0 +1,116 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "ward_id": "WARD-14",
+        "ward_name": "Ward 14 - Rajiv Nagar",
+        "population": 12400,
+        "zone": "North-West Zone",
+        "threshold_km_per_1000": 2.5
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              78.47,
+              17.3855
+            ],
+            [
+              78.478,
+              17.3855
+            ],
+            [
+              78.478,
+              17.392
+            ],
+            [
+              78.47,
+              17.392
+            ],
+            [
+              78.47,
+              17.3855
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "ward_id": "WARD-21",
+        "ward_name": "Ward 21 - Shanti Colony",
+        "population": 4200,
+        "zone": "North-East Zone",
+        "threshold_km_per_1000": 2.5
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              78.478,
+              17.3855
+            ],
+            [
+              78.486,
+              17.3855
+            ],
+            [
+              78.486,
+              17.392
+            ],
+            [
+              78.478,
+              17.392
+            ],
+            [
+              78.478,
+              17.3855
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "ward_id": "WARD-08",
+        "ward_name": "Ward 08 - Canal View Basti",
+        "population": 9800,
+        "zone": "South Zone",
+        "threshold_km_per_1000": 2.5
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              78.47,
+              17.38
+            ],
+            [
+              78.486,
+              17.38
+            ],
+            [
+              78.486,
+              17.3855
+            ],
+            [
+              78.47,
+              17.3855
+            ],
+            [
+              78.47,
+              17.38
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "Municipal Drone Survey \u2014 Sector 4 (Orthomosaic)",
+  "image_file": "ward_orthomosaic.png",
+  "width": 1200,
+  "height": 900,
+  "bounds": [
+    [
+      17.38,
+      78.47
+    ],
+    [
+      17.392,
+      78.486
+    ]
+  ],
+  "gsd_cm": 12.5,
+  "captured_at": "2026-11-26T09:45:00+05:30",
+  "drone_model": "DJI Mavic 3 Enterprise (RTK)",
+  "image_count": 64
+}

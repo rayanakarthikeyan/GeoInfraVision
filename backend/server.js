@@ -1,0 +1,412 @@
+const express = require('express');
+const cors = require('cors');
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
+const { spawn } = require('child_process');
+const { db, verifyPassword, createSession, getSession, deleteSession } = require('./db');
+
+const app = express();
+const PORT = process.env.PORT || 4000;
+
+const ROOT_DIR = path.join(__dirname, '..');
+const DATA_DIR = path.join(ROOT_DIR, 'data');
+const GEOJSON_DIR = path.join(DATA_DIR, 'geojson');
+const ORTHO_DIR = path.join(DATA_DIR, 'orthomosaics');
+const DRONE_DIR = path.join(DATA_DIR, 'drone_images');
+const VIDEO_DIR = path.join(DATA_DIR, 'drone_videos');
+const PIPELINE_DIR = path.join(ROOT_DIR, 'pipeline');
+const FRONTEND_DIST = path.join(ROOT_DIR, 'frontend', 'dist');
+
+fs.mkdirSync(DRONE_DIR, { recursive: true });
+fs.mkdirSync(VIDEO_DIR, { recursive: true });
+
+const videoStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, VIDEO_DIR),
+  filename: (_req, file, cb) => {
+    const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
+    cb(null, `${Date.now()}_${safeName}`);
+  },
+});
+
+const uploadVideo = multer({
+  storage: videoStorage,
+  limits: { fileSize: 1024 * 1024 * 1024 }, // 1 GB local video limit
+});
+
+// In-memory local drone connection state
+let droneLinkState = {
+  connected: false,
+  mode: null, // 'usb_capture' | 'rtsp_url' | 'local_sim'
+  streamUrl: '',
+  connectedAt: null,
+};
+
+const ALLOWED_LAYERS = new Set(['wards', 'roads', 'buildings', 'drainage_buffer', 'complaints']);
+
+app.use(cors());
+app.use(express.json({ limit: '10mb' }));
+
+// Serve local orthomosaic imagery
+app.use('/orthomosaics', express.static(ORTHO_DIR));
+
+function requireAuth(req, res, next) {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  const session = getSession(token);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required. Please log in.' });
+  }
+  req.session = session;
+  next();
+}
+
+app.get('/api/health', (_req, res) => {
+  res.json({ status: 'ok', app: 'GeoHex', mode: '100% Local Offline' });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const { password } = req.body || {};
+  if (!password || typeof password !== 'string') {
+    return res.status(400).json({ error: 'Password is required.' });
+  }
+  if (!verifyPassword(password)) {
+    return res.status(401).json({ error: 'Incorrect password. Please try again.' });
+  }
+  const token = createSession();
+  res.json({ token, role: 'Municipal Engineer' });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  if (token) deleteSession(token);
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/me', requireAuth, (req, res) => {
+  res.json({ authenticated: true, role: req.session.role });
+});
+
+app.get('/api/orthomosaic', requireAuth, (_req, res) => {
+  const metaPath = path.join(ORTHO_DIR, 'metadata.json');
+  let metadata = null;
+  if (fs.existsSync(metaPath)) {
+    try {
+      metadata = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
+    } catch {
+      return res.status(422).json({ error: 'Corrupted orthomosaic metadata.json file.' });
+    }
+  }
+  let droneImages = [];
+  if (fs.existsSync(DRONE_DIR)) {
+    droneImages = fs.readdirSync(DRONE_DIR).filter((f) => /\.(jpe?g|png|tif?f)$/i.test(f));
+  }
+  res.json({
+    metadata,
+    imageUrl: metadata ? `/orthomosaics/${metadata.image_file}` : null,
+    droneImageCount: droneImages.length,
+    droneImages: droneImages.slice(0, 20),
+  });
+});
+
+function readGeoJsonSafe(layer) {
+  if (!ALLOWED_LAYERS.has(layer)) {
+    return { error: `Unknown layer '${layer}'.`, status: 400 };
+  }
+  const filePath = path.join(GEOJSON_DIR, `${layer}.geojson`);
+  if (!fs.existsSync(filePath)) {
+    return {
+      error: `Missing GeoJSON file: data/geojson/${layer}.geojson. Run AI detection or generate demo data.`,
+      status: 404,
+    };
+  }
+  try {
+    const raw = fs.readFileSync(filePath, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.type !== 'FeatureCollection' || !Array.isArray(parsed.features)) {
+      return {
+        error: `Invalid GeoJSON structure in ${layer}.geojson (expected FeatureCollection).`,
+        status: 422,
+      };
+    }
+    return { data: parsed, status: 200 };
+  } catch (err) {
+    return {
+      error: `Corrupted GeoJSON file (${layer}.geojson): ${err.message}`,
+      status: 422,
+    };
+  }
+}
+
+function applyReviewsToLayer(layer, fc) {
+  if (layer !== 'buildings' && layer !== 'roads') return fc;
+  const rows = db
+    .prepare('SELECT feature_id, feature_type, decision, ward_id, geometry_json, notes, created_at FROM review_logs ORDER BY id ASC')
+    .all();
+
+  const latestByFeature = new Map();
+  const manualBuildings = [];
+
+  for (const row of rows) {
+    latestByFeature.set(row.feature_id, row);
+    if (layer === 'buildings' && row.feature_type === 'manual_building' && row.decision === 'Accept' && row.geometry_json) {
+      try {
+        const geom = JSON.parse(row.geometry_json);
+        manualBuildings.push({
+          type: 'Feature',
+          properties: {
+            id: row.feature_id,
+            ward_id: row.ward_id || 'MANUAL',
+            structure_type: 'manual_annotation',
+            confidence: 1.0,
+            source: 'manual_hitl',
+            review_status: 'accepted',
+            notes: row.notes || 'Manually annotated by officer',
+            reviewed_at: row.created_at,
+          },
+          geometry: geom,
+        });
+      } catch {
+        // Skip malformed stored geometry
+      }
+    }
+  }
+
+  const updatedFeatures = fc.features.map((feat) => {
+    const fid = feat.properties?.id;
+    const rev = fid ? latestByFeature.get(fid) : null;
+    if (!rev) return feat;
+    return {
+      ...feat,
+      properties: {
+        ...feat.properties,
+        review_status: rev.decision === 'Accept' ? 'accepted' : 'rejected',
+        reviewed_at: rev.created_at,
+        review_notes: rev.notes || '',
+      },
+    };
+  });
+
+  // Deduplicate manual buildings by feature_id (latest wins)
+  const manualMap = new Map();
+  for (const mb of manualBuildings) {
+    manualMap.set(mb.properties.id, mb);
+  }
+
+  return {
+    ...fc,
+    features: [...updatedFeatures, ...manualMap.values()],
+  };
+}
+
+app.get('/api/geojson/:layer', requireAuth, (req, res) => {
+  const { layer } = req.params;
+  const result = readGeoJsonSafe(layer);
+  if (result.error) {
+    return res.status(result.status).json({ error: result.error, layer });
+  }
+  const merged = applyReviewsToLayer(layer, result.data);
+  res.json(merged);
+});
+
+app.get('/api/reviews', requireAuth, (_req, res) => {
+  const logs = db
+    .prepare('SELECT id, feature_id, feature_type, decision, ward_id, notes, reviewer, created_at FROM review_logs ORDER BY id DESC LIMIT 200')
+    .all();
+  res.json({ logs });
+});
+
+app.post('/api/reviews', requireAuth, (req, res) => {
+  const { feature_id, feature_type, decision, ward_id, geometry, notes } = req.body || {};
+  if (!feature_id || !feature_type || !['Accept', 'Reject'].includes(decision)) {
+    return res.status(400).json({ error: 'feature_id, feature_type, and decision (Accept|Reject) are required.' });
+  }
+  const createdAt = new Date().toISOString();
+  const stmt = db.prepare(
+    `INSERT INTO review_logs (feature_id, feature_type, decision, ward_id, geometry_json, notes, reviewer, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const info = stmt.run(
+    String(feature_id),
+    String(feature_type),
+    decision,
+    ward_id ? String(ward_id) : null,
+    geometry ? JSON.stringify(geometry) : null,
+    notes ? String(notes) : '',
+    req.session.role,
+    createdAt
+  );
+  res.status(201).json({
+    id: info.lastInsertRowid,
+    feature_id,
+    feature_type,
+    decision,
+    ward_id,
+    created_at: createdAt,
+  });
+});
+
+app.get('/api/export/geojson', requireAuth, (_req, res) => {
+  const roadsRes = readGeoJsonSafe('roads');
+  const bldgsRes = readGeoJsonSafe('buildings');
+  const features = [];
+  if (!roadsRes.error) {
+    const mergedRoads = applyReviewsToLayer('roads', roadsRes.data);
+    for (const f of mergedRoads.features) {
+      if (f.properties?.review_status !== 'rejected') {
+        features.push({ ...f, properties: { ...f.properties, layer: 'road' } });
+      }
+    }
+  }
+  if (!bldgsRes.error) {
+    const mergedBldgs = applyReviewsToLayer('buildings', bldgsRes.data);
+    for (const f of mergedBldgs.features) {
+      if (f.properties?.review_status !== 'rejected') {
+        features.push({ ...f, properties: { ...f.properties, layer: 'building' } });
+      }
+    }
+  }
+  const payload = {
+    type: 'FeatureCollection',
+    name: 'geohex_reviewed_infrastructure',
+    exported_at: new Date().toISOString(),
+    features,
+  };
+  res.setHeader('Content-Type', 'application/geo+json');
+  res.setHeader('Content-Disposition', 'attachment; filename="geohex_reviewed_layers.geojson"');
+  res.send(JSON.stringify(payload, null, 2));
+});
+
+app.post('/api/pipeline/run', requireAuth, (req, res) => {
+  const { step } = req.body || {};
+  const scriptMap = {
+    odm: path.join(PIPELINE_DIR, 'odm_stitch.py'),
+    detect: path.join(PIPELINE_DIR, 'ai_detect.py'),
+  };
+  const scriptPath = scriptMap[step];
+  if (!scriptPath || !fs.existsSync(scriptPath)) {
+    return res.status(400).json({ error: 'Invalid pipeline step. Use "odm" or "detect".' });
+  }
+
+  const child = spawn('python', [scriptPath, '--json-status'], { cwd: ROOT_DIR });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (d) => { stdout += d.toString(); });
+  child.stderr.on('data', (d) => { stderr += d.toString(); });
+
+  child.on('close', (code) => {
+    const status = code === 0 ? 'completed' : 'warning';
+    const message = (stdout || stderr || `Exited with code ${code}`).trim();
+    db.prepare('INSERT INTO pipeline_runs (step, status, message, created_at) VALUES (?, ?, ?, ?)').run(
+      step,
+      status,
+      message.slice(0, 1000),
+      new Date().toISOString()
+    );
+    res.json({ ok: code === 0, step, code, output: message });
+  });
+});
+
+// List uploaded local drone videos
+app.get('/api/drone/videos', requireAuth, (_req, res) => {
+  const files = fs.existsSync(VIDEO_DIR)
+    ? fs
+        .readdirSync(VIDEO_DIR)
+        .filter((f) => /\.(mp4|mov|avi|mkv|webm)$/i.test(f))
+        .map((f) => {
+          const stat = fs.statSync(path.join(VIDEO_DIR, f));
+          return { name: f, sizeBytes: stat.size, uploadedAt: stat.mtime.toISOString() };
+        })
+    : [];
+  res.json({ videos: files });
+});
+
+// Upload a drone survey video and extract overlapping .JPG keyframes locally
+app.post('/api/drone/upload-video', requireAuth, uploadVideo.single('video'), (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ error: 'No video file uploaded.' });
+  }
+  const fps = Number(req.body?.fps) || 1;
+  const scriptPath = path.join(PIPELINE_DIR, 'video_ingest.py');
+  const child = spawn('python', [scriptPath, '--video', req.file.path, '--fps', String(fps)], {
+    cwd: ROOT_DIR,
+  });
+
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (d) => { stdout += d.toString(); });
+  child.stderr.on('data', (d) => { stderr += d.toString(); });
+
+  child.on('close', (code) => {
+    let parsed = null;
+    try {
+      parsed = JSON.parse(stdout.trim());
+    } catch {
+      parsed = { ok: code === 0, output: (stdout || stderr).trim() };
+    }
+    db.prepare('INSERT INTO pipeline_runs (step, status, message, created_at) VALUES (?, ?, ?, ?)').run(
+      'video_ingest',
+      parsed.ok ? 'completed' : 'warning',
+      JSON.stringify(parsed).slice(0, 1000),
+      new Date().toISOString()
+    );
+    res.json({
+      file: req.file.filename,
+      sizeBytes: req.file.size,
+      ...parsed,
+    });
+  });
+});
+
+// Live drone connection endpoints
+app.get('/api/drone/status', requireAuth, (_req, res) => {
+  res.json(droneLinkState);
+});
+
+app.post('/api/drone/connect', requireAuth, (req, res) => {
+  const { mode, streamUrl } = req.body || {};
+  if (!['usb_capture', 'rtsp_url', 'local_sim'].includes(mode)) {
+    return res.status(400).json({ error: 'Invalid drone connection mode.' });
+  }
+  droneLinkState = {
+    connected: true,
+    mode,
+    streamUrl: streamUrl || '',
+    connectedAt: new Date().toISOString(),
+  };
+  res.json(droneLinkState);
+});
+
+app.post('/api/drone/disconnect', requireAuth, (_req, res) => {
+  droneLinkState = { connected: false, mode: null, streamUrl: '', connectedAt: null };
+  res.json(droneLinkState);
+});
+
+// Capture a live drone frame (base64 JPEG) directly into data/drone_images/
+app.post('/api/drone/capture-frame', requireAuth, (req, res) => {
+  const { imageDataUrl } = req.body || {};
+  if (!imageDataUrl || typeof imageDataUrl !== 'string' || !imageDataUrl.startsWith('data:image/')) {
+    return res.status(400).json({ error: 'Valid base64 imageDataUrl is required.' });
+  }
+  const base64Data = imageDataUrl.split(',')[1];
+  const filename = `live_drone_${Date.now()}.jpg`;
+  const outPath = path.join(DRONE_DIR, filename);
+  fs.writeFileSync(outPath, Buffer.from(base64Data, 'base64'));
+  const totalImages = fs
+    .readdirSync(DRONE_DIR)
+    .filter((f) => /\.(jpe?g|png|tif?f)$/i.test(f)).length;
+  res.status(201).json({ filename, totalImages });
+});
+
+// Serve built React frontend in production/offline mode
+if (fs.existsSync(FRONTEND_DIST)) {
+  app.use(express.static(FRONTEND_DIST));
+  app.get('*', (_req, res) => {
+    res.sendFile(path.join(FRONTEND_DIST, 'index.html'));
+  });
+}
+
+app.listen(PORT, '127.0.0.1', () => {
+  console.log(`GeoHex Local Server running at http://localhost:${PORT}`);
+});

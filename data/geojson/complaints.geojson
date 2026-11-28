@@ -1,0 +1,95 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "CMP-01",
+        "category": "Waterlogging",
+        "description": "Severe monsoon waterlogging near unpaved Link Lane 1",
+        "ward_id": "WARD-14",
+        "severity": "High",
+        "reported_date": "2026-11-18"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          78.4721,
+          17.3885
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "CMP-02",
+        "category": "Drainage Blockage",
+        "description": "Illegal shed obstructing stormwater nala flow",
+        "ward_id": "WARD-14",
+        "severity": "Critical",
+        "reported_date": "2026-11-21"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          78.4733,
+          17.3872
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "CMP-03",
+        "category": "Unpaved Road",
+        "description": "Mud road impassable for ambulance access",
+        "ward_id": "WARD-14",
+        "severity": "High",
+        "reported_date": "2026-11-23"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          78.4748,
+          17.387
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "CMP-04",
+        "category": "Broken Culvert",
+        "description": "Damaged culvert at Basti Main Rd crossing",
+        "ward_id": "WARD-08",
+        "severity": "High",
+        "reported_date": "2026-11-24"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          78.4775,
+          17.3821
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "CMP-05",
+        "category": "Streetlight Outage",
+        "description": "3 LED poles non-functional near Shanti Market Rd",
+        "ward_id": "WARD-21",
+        "severity": "Low",
+        "reported_date": "2026-11-25"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          78.4832,
+          17.3861
+        ]
+      }
+    }
+  ]
+}

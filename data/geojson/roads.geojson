@@ -1,0 +1,430 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "RD-101",
+        "name": "Rajiv Nagar Main Rd",
+        "ward_id": "WARD-14",
+        "surface": "asphalt",
+        "confidence": 0.94,
+        "source": "ai_yolo",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            78.4704,
+            17.3905
+          ],
+          [
+            78.4776,
+            17.3905
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "RD-102",
+        "name": "Link Lane 1",
+        "ward_id": "WARD-14",
+        "surface": "unpaved",
+        "confidence": 0.86,
+        "source": "ai_yolo",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            78.472,
+            17.3916
+          ],
+          [
+            78.472,
+            17.386
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "RD-103",
+        "name": "Link Lane 2",
+        "ward_id": "WARD-14",
+        "surface": "asphalt",
+        "confidence": 0.91,
+        "source": "ai_yolo",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            78.4755,
+            17.3915
+          ],
+          [
+            78.4755,
+            17.3862
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "RD-104",
+        "name": "West Cross Rd",
+        "ward_id": "WARD-14",
+        "surface": "unpaved",
+        "confidence": 0.82,
+        "source": "ai_yolo",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            78.4706,
+            17.387
+          ],
+          [
+            78.4775,
+            17.387
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "RD-201",
+        "name": "Shanti Ave North",
+        "ward_id": "WARD-21",
+        "surface": "asphalt",
+        "confidence": 0.96,
+        "source": "ai_yolo",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            78.4783,
+            17.391
+          ],
+          [
+            78.4856,
+            17.391
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "RD-202",
+        "name": "Shanti Ave Central",
+        "ward_id": "WARD-21",
+        "surface": "asphalt",
+        "confidence": 0.95,
+        "source": "ai_yolo",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            78.4783,
+            17.3892
+          ],
+          [
+            78.4856,
+            17.3892
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "RD-203",
+        "name": "Shanti Ave South",
+        "ward_id": "WARD-21",
+        "surface": "concrete",
+        "confidence": 0.93,
+        "source": "ai_yolo",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            78.4783,
+            17.3874
+          ],
+          [
+            78.4856,
+            17.3874
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "RD-204",
+        "name": "Shanti Market Rd",
+        "ward_id": "WARD-21",
+        "surface": "asphalt",
+        "confidence": 0.94,
+        "source": "ai_yolo",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            78.4783,
+            17.386
+          ],
+          [
+            78.4856,
+            17.386
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "RD-205",
+        "name": "East Grid 1",
+        "ward_id": "WARD-21",
+        "surface": "asphalt",
+        "confidence": 0.92,
+        "source": "ai_yolo",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            78.4792,
+            17.3917
+          ],
+          [
+            78.4792,
+            17.3858
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "RD-206",
+        "name": "East Grid 2",
+        "ward_id": "WARD-21",
+        "surface": "concrete",
+        "confidence": 0.91,
+        "source": "ai_yolo",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            78.4812,
+            17.3917
+          ],
+          [
+            78.4812,
+            17.3858
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "RD-207",
+        "name": "East Grid 3",
+        "ward_id": "WARD-21",
+        "surface": "asphalt",
+        "confidence": 0.95,
+        "source": "ai_yolo",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            78.4832,
+            17.3917
+          ],
+          [
+            78.4832,
+            17.3858
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "RD-208",
+        "name": "East Grid 4",
+        "ward_id": "WARD-21",
+        "surface": "asphalt",
+        "confidence": 0.9,
+        "source": "ai_yolo",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            78.485,
+            17.3917
+          ],
+          [
+            78.485,
+            17.3858
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "RD-301",
+        "name": "Canal Bypass Rd",
+        "ward_id": "WARD-08",
+        "surface": "asphalt",
+        "confidence": 0.93,
+        "source": "ai_yolo",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            78.4705,
+            17.3845
+          ],
+          [
+            78.4854,
+            17.3845
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "RD-302",
+        "name": "Basti Main Rd",
+        "ward_id": "WARD-08",
+        "surface": "unpaved",
+        "confidence": 0.84,
+        "source": "ai_yolo",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            78.4705,
+            17.382
+          ],
+          [
+            78.4854,
+            17.382
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "RD-303",
+        "name": "South Feeder 1",
+        "ward_id": "WARD-08",
+        "surface": "asphalt",
+        "confidence": 0.89,
+        "source": "ai_yolo",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            78.473,
+            17.3852
+          ],
+          [
+            78.473,
+            17.3804
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "RD-304",
+        "name": "South Feeder 2",
+        "ward_id": "WARD-08",
+        "surface": "unpaved",
+        "confidence": 0.81,
+        "source": "ai_yolo",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            78.4775,
+            17.3852
+          ],
+          [
+            78.4775,
+            17.3804
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "RD-305",
+        "name": "South Feeder 3",
+        "ward_id": "WARD-08",
+        "surface": "asphalt",
+        "confidence": 0.88,
+        "source": "ai_yolo",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            78.4838,
+            17.3852
+          ],
+          [
+            78.4838,
+            17.3804
+          ]
+        ]
+      }
+    }
+  ]
+}
