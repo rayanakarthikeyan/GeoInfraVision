@@ -35,7 +35,9 @@ export function buildMunicipalInsights(meta, timelineSamples = []) {
     : base.vegetation_pct || 0;
 
   const waterFrames = timelineSamples.filter((s) => s.municipal_summary?.water_body_available).length;
-  const waterAvailable = hasTimeline ? waterFrames > 0 : Boolean(base.water_body_available);
+  const waterAvailable = hasTimeline
+    ? waterFrames >= Math.max(3, Math.ceil(timelineSamples.length * 0.2))
+    : Boolean(base.water_body_available);
 
   const insights = [];
 

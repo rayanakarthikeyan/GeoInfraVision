@@ -193,9 +193,14 @@ def analyze_single_frame(img: np.ndarray) -> dict:
         & (w_hsv[:, :, 2] >= 35)
         & (w_hsv[:, :, 2] <= 205)
     )
-    smooth_water = raw_water & (w_edges == 0)
-    water_pct = round(float(np.mean(smooth_water) * 100.0), 1)
-    water_available = water_pct >= 2.8
+    smooth_water = (raw_water & (w_edges == 0)).astype(np.uint8) * 255
+    water_contours, _ = cv2.findContours(smooth_water, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    max_water_area = max((cv2.contourArea(c) for c in water_contours), default=0.0)
+    search_area = max(1, w_hsv.shape[0] * w_hsv.shape[1])
+    largest_water_pct = round(float(max_water_area / search_area * 100.0), 1)
+    water_pct = round(float(np.mean(smooth_water > 0) * 100.0), 1)
+    # Require a large contiguous smooth water body (>= 5.5% of search region) to avoid tarps/signs/shadows
+    water_available = largest_water_pct >= 5.5
 
     # --- 4. ELECTRICAL WIRES DETECTION (Thin overhead lines in upper/mid frame) ---
     wires = []
