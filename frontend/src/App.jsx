@@ -205,15 +205,15 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  if (!authChecked) return null;
-  if (!token) return <LoginScreen onLogin={handleLogin} />;
-
   const meta = orthomosaic?.metadata;
   const hasVideo = Boolean(orthomosaic?.videoUrl);
   const municipalInsights = useMemo(
     () => buildMunicipalInsights(meta, timeline?.samples || []),
     [meta, timeline]
   );
+
+  if (!authChecked) return null;
+  if (!token) return <LoginScreen onLogin={handleLogin} />;
 
   return (
     <div className="app-shell">
