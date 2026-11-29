@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Cpu, Layers, Radio, Upload, Video, X } from 'lucide-react';
 
-export default function PipelineModal({ token, orthomosaic, onClose, onRefreshData }) {
-  const [tab, setTab] = useState('video'); // 'video' | 'live' | 'pipeline'
+export default function PipelineModal({ token, orthomosaic, initialTab = 'video', onClose, onRefreshData }) {
+  const [tab, setTab] = useState(initialTab); // 'video' | 'live' | 'pipeline'
 
   // Tab 1: Video Upload
   const [selectedFile, setSelectedFile] = useState(null);
-  const [fps, setFps] = useState(1);
+  const [fps, setFps] = useState(1.5);
   const [uploading, setUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState(null);
   const [uploadedVideos, setUploadedVideos] = useState([]);
@@ -22,7 +22,6 @@ export default function PipelineModal({ token, orthomosaic, onClose, onRefreshDa
     lat: 17.3862,
     lng: 78.4745,
     alt: 85.4,
-    speed: 6.2,
     battery: 88,
   });
 
@@ -53,7 +52,6 @@ export default function PipelineModal({ token, orthomosaic, onClose, onRefreshDa
     setAutoCapture(false);
   };
 
-  // Animated local drone simulator canvas when droneMode === 'local_sim' and connected
   useEffect(() => {
     if (!connected || droneMode !== 'local_sim') return;
     let raf;
@@ -69,7 +67,6 @@ export default function PipelineModal({ token, orthomosaic, onClose, onRefreshDa
         ctx.fillStyle = '#334155';
         ctx.fillRect(0, 0, w, h);
 
-        // Moving terrain grid
         const offset = (tick * 1.5) % 40;
         ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
         ctx.lineWidth = 1;
@@ -86,15 +83,13 @@ export default function PipelineModal({ token, orthomosaic, onClose, onRefreshDa
           ctx.stroke();
         }
 
-        // Simulated road & rooftops scrolling beneath drone
         ctx.fillStyle = '#475569';
         ctx.fillRect(w * 0.42, 0, 56, h);
         ctx.fillStyle = '#b45309';
-        ctx.fillRect(60, (tick * 1.5) % (h + 60) - 60, 72, 48);
+        ctx.fillRect(60, ((tick * 1.5) % (h + 60)) - 60, 72, 48);
         ctx.fillStyle = '#64748b';
         ctx.fillRect(w - 150, ((tick * 1.5 + 120) % (h + 60)) - 60, 84, 54);
 
-        // HUD crosshair
         ctx.strokeStyle = '#38bdf8';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
@@ -114,7 +109,6 @@ export default function PipelineModal({ token, orthomosaic, onClose, onRefreshDa
     return () => cancelAnimationFrame(raf);
   }, [connected, droneMode]);
 
-  // Auto-capture 1 fps while connected
   useEffect(() => {
     if (!connected || !autoCapture) return;
     const id = setInterval(() => {
@@ -166,7 +160,7 @@ export default function PipelineModal({ token, orthomosaic, onClose, onRefreshDa
         }
       } catch (err) {
         setLiveError(
-          `USB/Camera access unavailable (${err.message}). Try "Local Drone Telemetry & Feed (Demo)" or a local stream URL.`
+          `USB/Camera access unavailable (${err.message}). Try "Local Drone Telemetry & Feed (Offline Demo)" or a local stream URL.`
         );
         return;
       }
@@ -234,7 +228,7 @@ export default function PipelineModal({ token, orthomosaic, onClose, onRefreshDa
       });
       const data = await res.json();
       setOutput(data.output || data.error || 'Done');
-      if (data.ok) onRefreshData();
+      onRefreshData();
     } catch (err) {
       setOutput(`Failed to run local pipeline: ${err.message}`);
     } finally {
@@ -246,7 +240,7 @@ export default function PipelineModal({ token, orthomosaic, onClose, onRefreshDa
     <div className="modal-backdrop">
       <div className="modal-card" style={{ maxWidth: 640 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <h3>Drone Ingestion, Live Feed &amp; AI Pipeline</h3>
+          <h3>Video Ingestion, Live Drone Feed &amp; Detection</h3>
           <button
             className="btn-secondary"
             onClick={() => {
@@ -259,7 +253,6 @@ export default function PipelineModal({ token, orthomosaic, onClose, onRefreshDa
           </button>
         </div>
 
-        {/* Navigation Tabs */}
         <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
           <button
             className={`toggle-btn ${tab === 'video' ? 'active' : ''}`}
@@ -277,21 +270,20 @@ export default function PipelineModal({ token, orthomosaic, onClose, onRefreshDa
             className={`toggle-btn ${tab === 'pipeline' ? 'active' : ''}`}
             onClick={() => setTab('pipeline')}
           >
-            <Cpu size={14} /> Stitch &amp; AI Detect ({orthomosaic?.droneImageCount ?? 0} imgs)
+            <Cpu size={14} /> Stitch &amp; Detect ({orthomosaic?.droneImageCount ?? 0} imgs)
           </button>
         </div>
 
-        {/* TAB 1: UPLOAD DRONE VIDEO */}
         {tab === 'video' && (
           <div>
             <p>
-              Upload a local drone survey video (<code>.mp4</code>, <code>.mov</code>,{' '}
-              <code>.avi</code>, <code>.webm</code>). GeoHex saves it locally and extracts
-              overlapping <code>.JPG</code> frames into <code>data/drone_images/</code>.
+              Upload any drone or handheld survey video (<code>.mp4</code>, <code>.mov</code>,{' '}
+              <code>.avi</code>, <code>.webm</code>). GeoHex automatically extracts keyframes,
+              stitches a scene panorama, and detects buildings &amp; paths locally.
             </p>
             <form onSubmit={handleVideoUpload}>
               <div className="form-group">
-                <label htmlFor="drone-video-input">Select Drone Video File</label>
+                <label htmlFor="drone-video-input">Select Video File</label>
                 <input
                   id="drone-video-input"
                   type="file"
@@ -308,14 +300,14 @@ export default function PipelineModal({ token, orthomosaic, onClose, onRefreshDa
                   onChange={(e) => setFps(Number(e.target.value))}
                   style={{ width: '100%', padding: 8, borderRadius: 8, border: '1px solid #cbd5e1' }}
                 >
-                  <option value={0.5}>0.5 fps (1 frame every 2 sec)</option>
-                  <option value={1}>1.0 fps (Standard survey overlap)</option>
-                  <option value={2}>2.0 fps (High overlap)</option>
+                  <option value={1}>1.0 fps (Fast)</option>
+                  <option value={1.5}>1.5 fps (Recommended)</option>
+                  <option value={2}>2.0 fps (Dense overlap)</option>
                 </select>
               </div>
               <button type="submit" className="btn-primary" disabled={uploading || !selectedFile}>
                 <Video size={15} />
-                {uploading ? 'Uploading & Extracting Frames...' : 'Upload & Extract Keyframes'}
+                {uploading ? 'Extracting, Stitching & Detecting...' : 'Upload, Stitch & Detect'}
               </button>
             </form>
 
@@ -331,8 +323,11 @@ export default function PipelineModal({ token, orthomosaic, onClose, onRefreshDa
               >
                 {uploadResult.ok ? (
                   <>
-                    <strong>Extracted {uploadResult.frames_extracted} frames</strong> via{' '}
-                    {uploadResult.engine} into <code>{uploadResult.output_dir}</code>.
+                    <strong>Processed {uploadResult.frames_extracted} keyframes</strong> →{' '}
+                    <strong>{uploadResult.stitch_method}</strong> ({uploadResult.width}×
+                    {uploadResult.height}) — Detected{' '}
+                    <strong>{uploadResult.buildings_detected ?? 0}</strong> buildings &amp;{' '}
+                    <strong>{uploadResult.roads_detected ?? 0}</strong> paths.
                   </>
                 ) : (
                   <span>{uploadResult.error || uploadResult.output}</span>
@@ -342,13 +337,12 @@ export default function PipelineModal({ token, orthomosaic, onClose, onRefreshDa
 
             {uploadedVideos.length > 0 && (
               <div style={{ marginTop: 12, fontSize: 12 }}>
-                <strong>Local Videos in data/drone_videos/:</strong> {uploadedVideos.length} file(s)
+                <strong>Saved Local Videos:</strong> {uploadedVideos.length} file(s)
               </div>
             )}
           </div>
         )}
 
-        {/* TAB 2: LIVE DRONE CONNECTION */}
         {tab === 'live' && (
           <div>
             <div className="form-group">
@@ -401,15 +395,23 @@ export default function PipelineModal({ token, orthomosaic, onClose, onRefreshDa
             </div>
 
             {connected && droneMode !== 'rtsp_url' && (
-              <div style={{ marginBottom: 10, display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ marginBottom: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                 <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
                   <input
                     type="checkbox"
                     checked={autoCapture}
                     onChange={(e) => setAutoCapture(e.target.checked)}
                   />
-                  Auto-capture keyframes (1 fps) to <code>data/drone_images/</code>
+                  Auto-capture keyframes (1 fps)
                 </label>
+                <button
+                  className="btn-secondary"
+                  onClick={() => runStep('analyze')}
+                  disabled={running !== null}
+                  style={{ padding: '5px 10px' }}
+                >
+                  {running === 'analyze' ? 'Analyzing...' : 'Stitch & Detect Captured'}
+                </button>
               </div>
             )}
 
@@ -468,36 +470,34 @@ export default function PipelineModal({ token, orthomosaic, onClose, onRefreshDa
           </div>
         )}
 
-        {/* TAB 3: STITCH & AI DETECT */}
         {tab === 'pipeline' && (
           <div>
             <p>
-              All photogrammetry and AI object detection run 100% locally. Captured live frames and
-              extracted video keyframes are stored in <code>data/drone_images/</code>.
+              Run local OpenCV Panorama Stitching &amp; Structure/Path Detection on the extracted
+              keyframes in <code>data/drone_images/</code>, or invoke WebODM Docker.
             </p>
             <div className="panel-section" style={{ marginBottom: 12, fontSize: 13 }}>
-              <strong>Local Drone Images Ready:</strong> {orthomosaic?.droneImageCount ?? 0} files
+              <strong>Keyframes Ready:</strong> {orthomosaic?.droneImageCount ?? 0} files
               <br />
-              <strong>Active Orthomosaic:</strong> {orthomosaic?.metadata?.name || 'None'}
+              <strong>Active Scene:</strong> {orthomosaic?.metadata?.name || 'None'}
             </div>
 
             <div className="action-row">
               <button
                 className="btn-primary"
+                onClick={() => runStep('analyze')}
+                disabled={running !== null}
+              >
+                <Cpu size={15} />
+                {running === 'analyze' ? 'Stitching & Detecting...' : 'Stitch & Detect (OpenCV)'}
+              </button>
+              <button
+                className="btn-secondary"
                 onClick={() => runStep('odm')}
                 disabled={running !== null}
               >
                 <Layers size={15} />
-                {running === 'odm' ? 'Running WebODM...' : '1. Run WebODM Stitch'}
-              </button>
-              <button
-                className="btn-primary"
-                onClick={() => runStep('detect')}
-                disabled={running !== null}
-                style={{ background: '#0f766e' }}
-              >
-                <Cpu size={15} />
-                {running === 'detect' ? 'Running AI...' : '2. Run YOLO / DINO'}
+                {running === 'odm' ? 'Running WebODM...' : 'Run WebODM (Docker)'}
               </button>
             </div>
 

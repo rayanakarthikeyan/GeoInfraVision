@@ -17,6 +17,8 @@ const DRONE_DIR = path.join(DATA_DIR, 'drone_images');
 const VIDEO_DIR = path.join(DATA_DIR, 'drone_videos');
 const PIPELINE_DIR = path.join(ROOT_DIR, 'pipeline');
 const FRONTEND_DIST = path.join(ROOT_DIR, 'frontend', 'dist');
+const VENV_PYTHON = path.join(ROOT_DIR, '.venv', 'Scripts', 'python.exe');
+const PYTHON_BIN = fs.existsSync(VENV_PYTHON) ? VENV_PYTHON : 'python';
 
 fs.mkdirSync(DRONE_DIR, { recursive: true });
 fs.mkdirSync(VIDEO_DIR, { recursive: true });
@@ -283,13 +285,15 @@ app.post('/api/pipeline/run', requireAuth, (req, res) => {
   const scriptMap = {
     odm: path.join(PIPELINE_DIR, 'odm_stitch.py'),
     detect: path.join(PIPELINE_DIR, 'ai_detect.py'),
+    analyze: path.join(PIPELINE_DIR, 'video_analyze.py'),
   };
   const scriptPath = scriptMap[step];
   if (!scriptPath || !fs.existsSync(scriptPath)) {
-    return res.status(400).json({ error: 'Invalid pipeline step. Use "odm" or "detect".' });
+    return res.status(400).json({ error: 'Invalid pipeline step. Use "odm", "detect", or "analyze".' });
   }
 
-  const child = spawn('python', [scriptPath, '--json-status'], { cwd: ROOT_DIR });
+  const args = step === 'analyze' ? [scriptPath, '--source', 'Live Drone Capture'] : [scriptPath, '--json-status'];
+  const child = spawn(PYTHON_BIN, args, { cwd: ROOT_DIR });
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (d) => { stdout += d.toString(); });
@@ -322,14 +326,16 @@ app.get('/api/drone/videos', requireAuth, (_req, res) => {
   res.json({ videos: files });
 });
 
-// Upload a drone survey video and extract overlapping .JPG keyframes locally
+// Upload a drone/survey video, extract keyframes, and run CV stitching + detection
 app.post('/api/drone/upload-video', requireAuth, uploadVideo.single('video'), (req, res) => {
   if (!req.file) {
     return res.status(400).json({ error: 'No video file uploaded.' });
   }
-  const fps = Number(req.body?.fps) || 1;
-  const scriptPath = path.join(PIPELINE_DIR, 'video_ingest.py');
-  const child = spawn('python', [scriptPath, '--video', req.file.path, '--fps', String(fps)], {
+  const fps = Number(req.body?.fps) || 1.5;
+  const ingestScript = path.join(PIPELINE_DIR, 'video_ingest.py');
+  const analyzeScript = path.join(PIPELINE_DIR, 'video_analyze.py');
+
+  const child = spawn(PYTHON_BIN, [ingestScript, '--video', req.file.path, '--fps', String(fps)], {
     cwd: ROOT_DIR,
   });
 
@@ -339,22 +345,47 @@ app.post('/api/drone/upload-video', requireAuth, uploadVideo.single('video'), (r
   child.stderr.on('data', (d) => { stderr += d.toString(); });
 
   child.on('close', (code) => {
-    let parsed = null;
+    let ingestParsed = null;
     try {
-      parsed = JSON.parse(stdout.trim());
+      const lines = stdout.trim().split('\n');
+      ingestParsed = JSON.parse(lines[lines.length - 1]);
     } catch {
-      parsed = { ok: code === 0, output: (stdout || stderr).trim() };
+      ingestParsed = { ok: code === 0, output: (stdout || stderr).trim() };
     }
-    db.prepare('INSERT INTO pipeline_runs (step, status, message, created_at) VALUES (?, ?, ?, ?)').run(
-      'video_ingest',
-      parsed.ok ? 'completed' : 'warning',
-      JSON.stringify(parsed).slice(0, 1000),
-      new Date().toISOString()
-    );
-    res.json({
-      file: req.file.filename,
-      sizeBytes: req.file.size,
-      ...parsed,
+
+    if (!ingestParsed.ok) {
+      return res.json({ file: req.file.filename, sizeBytes: req.file.size, ...ingestParsed });
+    }
+
+    // Automatically stitch & run CV detection on extracted keyframes
+    const analyzer = spawn(PYTHON_BIN, [analyzeScript, '--source', req.file.originalname], {
+      cwd: ROOT_DIR,
+    });
+    let aOut = '';
+    let aErr = '';
+    analyzer.stdout.on('data', (d) => { aOut += d.toString(); });
+    analyzer.stderr.on('data', (d) => { aErr += d.toString(); });
+
+    analyzer.on('close', (aCode) => {
+      let analyzeParsed = {};
+      try {
+        const lines = aOut.trim().split('\n');
+        analyzeParsed = JSON.parse(lines[lines.length - 1]);
+      } catch {
+        analyzeParsed = { analyze_error: (aOut || aErr).trim(), analyze_code: aCode };
+      }
+      db.prepare('INSERT INTO pipeline_runs (step, status, message, created_at) VALUES (?, ?, ?, ?)').run(
+        'video_ingest_and_analyze',
+        analyzeParsed.ok ? 'completed' : 'warning',
+        JSON.stringify({ ...ingestParsed, ...analyzeParsed }).slice(0, 1000),
+        new Date().toISOString()
+      );
+      res.json({
+        file: req.file.filename,
+        sizeBytes: req.file.size,
+        ...ingestParsed,
+        ...analyzeParsed,
+      });
     });
   });
 });

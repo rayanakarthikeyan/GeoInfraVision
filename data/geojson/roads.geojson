@@ -4,24 +4,24 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "RD-101",
-        "name": "Rajiv Nagar Main Rd",
-        "ward_id": "WARD-14",
-        "surface": "asphalt",
-        "confidence": 0.94,
-        "source": "ai_yolo",
+        "id": "PATH-001",
+        "name": "Detected Path/Edge 1",
+        "surface": "detected_segment",
+        "length_px": 151.6,
+        "confidence": 0.74,
+        "source": "cv_hough_detector",
         "review_status": "pending"
       },
       "geometry": {
         "type": "LineString",
         "coordinates": [
           [
-            78.4704,
-            17.3905
+            1346.0,
+            236.0
           ],
           [
-            78.4776,
-            17.3905
+            1497.0,
+            250.0
           ]
         ]
       }
@@ -29,24 +29,24 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "RD-102",
-        "name": "Link Lane 1",
-        "ward_id": "WARD-14",
-        "surface": "unpaved",
-        "confidence": 0.86,
-        "source": "ai_yolo",
+        "id": "PATH-002",
+        "name": "Detected Path/Edge 2",
+        "surface": "detected_segment",
+        "length_px": 195.5,
+        "confidence": 0.75,
+        "source": "cv_hough_detector",
         "review_status": "pending"
       },
       "geometry": {
         "type": "LineString",
         "coordinates": [
           [
-            78.472,
-            17.3916
+            1.0,
+            137.0
           ],
           [
-            78.472,
-            17.386
+            194.0,
+            168.0
           ]
         ]
       }
@@ -54,24 +54,24 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "RD-103",
-        "name": "Link Lane 2",
-        "ward_id": "WARD-14",
-        "surface": "asphalt",
-        "confidence": 0.91,
-        "source": "ai_yolo",
+        "id": "PATH-003",
+        "name": "Detected Path/Edge 3",
+        "surface": "detected_segment",
+        "length_px": 333.3,
+        "confidence": 0.79,
+        "source": "cv_hough_detector",
         "review_status": "pending"
       },
       "geometry": {
         "type": "LineString",
         "coordinates": [
           [
-            78.4755,
-            17.3915
+            377.0,
+            207.0
           ],
           [
-            78.4755,
-            17.3862
+            699.0,
+            293.0
           ]
         ]
       }
@@ -79,24 +79,24 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "RD-104",
-        "name": "West Cross Rd",
-        "ward_id": "WARD-14",
-        "surface": "unpaved",
-        "confidence": 0.82,
-        "source": "ai_yolo",
+        "id": "PATH-004",
+        "name": "Detected Path/Edge 4",
+        "surface": "detected_segment",
+        "length_px": 260.2,
+        "confidence": 0.77,
+        "source": "cv_hough_detector",
         "review_status": "pending"
       },
       "geometry": {
         "type": "LineString",
         "coordinates": [
           [
-            78.4706,
-            17.387
+            561.0,
+            85.0
           ],
           [
-            78.4775,
-            17.387
+            784.0,
+            219.0
           ]
         ]
       }
@@ -104,24 +104,24 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "RD-201",
-        "name": "Shanti Ave North",
-        "ward_id": "WARD-21",
-        "surface": "asphalt",
-        "confidence": 0.96,
-        "source": "ai_yolo",
+        "id": "PATH-005",
+        "name": "Detected Path/Edge 5",
+        "surface": "detected_segment",
+        "length_px": 176.0,
+        "confidence": 0.75,
+        "source": "cv_hough_detector",
         "review_status": "pending"
       },
       "geometry": {
         "type": "LineString",
         "coordinates": [
           [
-            78.4783,
-            17.391
+            902.0,
+            59.0
           ],
           [
-            78.4856,
-            17.391
+            1078.0,
+            62.0
           ]
         ]
       }
@@ -129,24 +129,24 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "RD-202",
-        "name": "Shanti Ave Central",
-        "ward_id": "WARD-21",
-        "surface": "asphalt",
-        "confidence": 0.95,
-        "source": "ai_yolo",
+        "id": "PATH-006",
+        "name": "Detected Path/Edge 6",
+        "surface": "detected_segment",
+        "length_px": 197.1,
+        "confidence": 0.75,
+        "source": "cv_hough_detector",
         "review_status": "pending"
       },
       "geometry": {
         "type": "LineString",
         "coordinates": [
           [
-            78.4783,
-            17.3892
+            991.0,
+            22.0
           ],
           [
-            78.4856,
-            17.3892
+            1188.0,
+            16.0
           ]
         ]
       }
@@ -154,24 +154,24 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "RD-203",
-        "name": "Shanti Ave South",
-        "ward_id": "WARD-21",
-        "surface": "concrete",
-        "confidence": 0.93,
-        "source": "ai_yolo",
+        "id": "PATH-007",
+        "name": "Detected Path/Edge 7",
+        "surface": "detected_segment",
+        "length_px": 211.5,
+        "confidence": 0.76,
+        "source": "cv_hough_detector",
         "review_status": "pending"
       },
       "geometry": {
         "type": "LineString",
         "coordinates": [
           [
-            78.4783,
-            17.3874
+            1228.0,
+            375.0
           ],
           [
-            78.4856,
-            17.3874
+            1439.0,
+            389.0
           ]
         ]
       }
@@ -179,24 +179,24 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "RD-204",
-        "name": "Shanti Market Rd",
-        "ward_id": "WARD-21",
-        "surface": "asphalt",
-        "confidence": 0.94,
-        "source": "ai_yolo",
+        "id": "PATH-008",
+        "name": "Detected Path/Edge 8",
+        "surface": "detected_segment",
+        "length_px": 160.2,
+        "confidence": 0.74,
+        "source": "cv_hough_detector",
         "review_status": "pending"
       },
       "geometry": {
         "type": "LineString",
         "coordinates": [
           [
-            78.4783,
-            17.386
+            869.0,
+            28.0
           ],
           [
-            78.4856,
-            17.386
+            1029.0,
+            20.0
           ]
         ]
       }
@@ -204,24 +204,24 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "RD-205",
-        "name": "East Grid 1",
-        "ward_id": "WARD-21",
-        "surface": "asphalt",
-        "confidence": 0.92,
-        "source": "ai_yolo",
+        "id": "PATH-009",
+        "name": "Detected Path/Edge 9",
+        "surface": "detected_segment",
+        "length_px": 249.1,
+        "confidence": 0.77,
+        "source": "cv_hough_detector",
         "review_status": "pending"
       },
       "geometry": {
         "type": "LineString",
         "coordinates": [
           [
-            78.4792,
-            17.3917
+            526.0,
+            45.0
           ],
           [
-            78.4792,
-            17.3858
+            748.0,
+            158.0
           ]
         ]
       }
@@ -229,24 +229,24 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "RD-206",
-        "name": "East Grid 2",
-        "ward_id": "WARD-21",
-        "surface": "concrete",
-        "confidence": 0.91,
-        "source": "ai_yolo",
+        "id": "PATH-010",
+        "name": "Detected Path/Edge 10",
+        "surface": "detected_segment",
+        "length_px": 189.9,
+        "confidence": 0.75,
+        "source": "cv_hough_detector",
         "review_status": "pending"
       },
       "geometry": {
         "type": "LineString",
         "coordinates": [
           [
-            78.4812,
-            17.3917
+            3.0,
+            100.0
           ],
           [
-            78.4812,
-            17.3858
+            190.0,
+            133.0
           ]
         ]
       }
@@ -254,24 +254,24 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "RD-207",
-        "name": "East Grid 3",
-        "ward_id": "WARD-21",
-        "surface": "asphalt",
-        "confidence": 0.95,
-        "source": "ai_yolo",
+        "id": "PATH-011",
+        "name": "Detected Path/Edge 11",
+        "surface": "detected_segment",
+        "length_px": 219.8,
+        "confidence": 0.76,
+        "source": "cv_hough_detector",
         "review_status": "pending"
       },
       "geometry": {
         "type": "LineString",
         "coordinates": [
           [
-            78.4832,
-            17.3917
+            1220.0,
+            225.0
           ],
           [
-            78.4832,
-            17.3858
+            1439.0,
+            244.0
           ]
         ]
       }
@@ -279,24 +279,24 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "RD-208",
-        "name": "East Grid 4",
-        "ward_id": "WARD-21",
-        "surface": "asphalt",
-        "confidence": 0.9,
-        "source": "ai_yolo",
+        "id": "PATH-012",
+        "name": "Detected Path/Edge 12",
+        "surface": "detected_segment",
+        "length_px": 173.1,
+        "confidence": 0.75,
+        "source": "cv_hough_detector",
         "review_status": "pending"
       },
       "geometry": {
         "type": "LineString",
         "coordinates": [
           [
-            78.485,
-            17.3917
+            1023.0,
+            36.0
           ],
           [
-            78.485,
-            17.3858
+            1196.0,
+            30.0
           ]
         ]
       }
@@ -304,24 +304,24 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "RD-301",
-        "name": "Canal Bypass Rd",
-        "ward_id": "WARD-08",
-        "surface": "asphalt",
-        "confidence": 0.93,
-        "source": "ai_yolo",
+        "id": "PATH-013",
+        "name": "Detected Path/Edge 13",
+        "surface": "detected_segment",
+        "length_px": 159.4,
+        "confidence": 0.74,
+        "source": "cv_hough_detector",
         "review_status": "pending"
       },
       "geometry": {
         "type": "LineString",
         "coordinates": [
           [
-            78.4705,
-            17.3845
+            818.0,
+            19.0
           ],
           [
-            78.4854,
-            17.3845
+            977.0,
+            8.0
           ]
         ]
       }
@@ -329,24 +329,24 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "RD-302",
-        "name": "Basti Main Rd",
-        "ward_id": "WARD-08",
-        "surface": "unpaved",
-        "confidence": 0.84,
-        "source": "ai_yolo",
+        "id": "PATH-014",
+        "name": "Detected Path/Edge 14",
+        "surface": "detected_segment",
+        "length_px": 174.4,
+        "confidence": 0.75,
+        "source": "cv_hough_detector",
         "review_status": "pending"
       },
       "geometry": {
         "type": "LineString",
         "coordinates": [
           [
-            78.4705,
-            17.382
+            523.0,
+            76.0
           ],
           [
-            78.4854,
-            17.382
+            680.0,
+            152.0
           ]
         ]
       }
@@ -354,24 +354,24 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "RD-303",
-        "name": "South Feeder 1",
-        "ward_id": "WARD-08",
-        "surface": "asphalt",
-        "confidence": 0.89,
-        "source": "ai_yolo",
+        "id": "PATH-015",
+        "name": "Detected Path/Edge 15",
+        "surface": "detected_segment",
+        "length_px": 176.0,
+        "confidence": 0.75,
+        "source": "cv_hough_detector",
         "review_status": "pending"
       },
       "geometry": {
         "type": "LineString",
         "coordinates": [
           [
-            78.473,
-            17.3852
+            489.0,
+            376.0
           ],
           [
-            78.473,
-            17.3804
+            665.0,
+            379.0
           ]
         ]
       }
@@ -379,24 +379,24 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "RD-304",
-        "name": "South Feeder 2",
-        "ward_id": "WARD-08",
-        "surface": "unpaved",
-        "confidence": 0.81,
-        "source": "ai_yolo",
+        "id": "PATH-016",
+        "name": "Detected Path/Edge 16",
+        "surface": "detected_segment",
+        "length_px": 168.2,
+        "confidence": 0.75,
+        "source": "cv_hough_detector",
         "review_status": "pending"
       },
       "geometry": {
         "type": "LineString",
         "coordinates": [
           [
-            78.4775,
-            17.3852
+            502.0,
+            225.0
           ],
           [
-            78.4775,
-            17.3804
+            662.0,
+            277.0
           ]
         ]
       }
@@ -404,24 +404,74 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "RD-305",
-        "name": "South Feeder 3",
-        "ward_id": "WARD-08",
-        "surface": "asphalt",
-        "confidence": 0.88,
-        "source": "ai_yolo",
+        "id": "PATH-017",
+        "name": "Detected Path/Edge 17",
+        "surface": "detected_segment",
+        "length_px": 171.7,
+        "confidence": 0.75,
+        "source": "cv_hough_detector",
         "review_status": "pending"
       },
       "geometry": {
         "type": "LineString",
         "coordinates": [
           [
-            78.4838,
-            17.3852
+            528.0,
+            69.0
           ],
           [
-            78.4838,
-            17.3804
+            681.0,
+            147.0
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "PATH-018",
+        "name": "Detected Path/Edge 18",
+        "surface": "detected_segment",
+        "length_px": 183.3,
+        "confidence": 0.75,
+        "source": "cv_hough_detector",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            2.0,
+            134.0
+          ],
+          [
+            183.0,
+            163.0
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "PATH-019",
+        "name": "Detected Path/Edge 19",
+        "surface": "detected_segment",
+        "length_px": 223.3,
+        "confidence": 0.76,
+        "source": "cv_hough_detector",
+        "review_status": "pending"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            1.0,
+            117.0
+          ],
+          [
+            221.0,
+            155.0
           ]
         ]
       }

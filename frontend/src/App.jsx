@@ -1,51 +1,37 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import * as turf from '@turf/turf';
 import {
-  AlertTriangle,
-  Calculator,
-  Cpu,
-  Download,
+  Building2,
   FileDown,
   LogOut,
-  MapPin,
   PenTool,
+  Radio,
   Route,
-  Building2,
+  Upload,
 } from 'lucide-react';
 import LoginScreen from './components/LoginScreen.jsx';
 import GeoHexMap from './components/GeoHexMap.jsx';
 import PipelineModal from './components/PipelineModal.jsx';
-
-const COST_PER_KM_CR = 1.5; // ₹1.5 Cr/km
-const DEFAULT_THRESHOLD = 2.5; // km per 1,000 people
 
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem('geohex_token') || '');
   const [authChecked, setAuthChecked] = useState(false);
 
   const [orthomosaic, setOrthomosaic] = useState(null);
-  const [wards, setWards] = useState(null);
+  const [imageVersion, setImageVersion] = useState(1);
   const [roads, setRoads] = useState(null);
   const [buildings, setBuildings] = useState(null);
-  const [complaints, setComplaints] = useState(null);
-  const [drainageBuffer, setDrainageBuffer] = useState(null);
   const [reviewLogs, setReviewLogs] = useState([]);
   const [layerErrors, setLayerErrors] = useState([]);
 
-  // Layer toggles (3.1.1)
+  // Layer toggles
   const [showRoads, setShowRoads] = useState(true);
   const [showBuildings, setShowBuildings] = useState(true);
-  const [showComplaints, setShowComplaints] = useState(true);
   const [manualReviewMode, setManualReviewMode] = useState(false);
 
-  // Selected ward & budget state
-  const [selectedWardId, setSelectedWardId] = useState('WARD-14');
-  const [budgetInfo, setBudgetInfo] = useState(null);
-
-  // HITL review popup state (REQ-012, REQ-013)
+  // HITL review popup state
   const [pendingReview, setPendingReview] = useState(null);
   const [reviewNotes, setReviewNotes] = useState('');
-  const [showPipelineModal, setShowPipelineModal] = useState(false);
+  const [modalTab, setModalTab] = useState(null); // null | 'video' | 'live' | 'pipeline'
 
   const handleLogin = (newToken) => {
     localStorage.setItem('geohex_token', newToken);
@@ -99,17 +85,15 @@ export default function App() {
       }
       if (orthoRes.ok) {
         setOrthomosaic(await orthoRes.json());
+        setImageVersion((v) => v + 1);
       }
     } catch {
-      errors.push('Failed to load orthomosaic metadata.');
+      errors.push('Failed to load scene metadata.');
     }
 
     await Promise.all([
-      fetchLayer('wards', setWards),
       fetchLayer('roads', setRoads),
       fetchLayer('buildings', setBuildings),
-      fetchLayer('complaints', setComplaints),
-      fetchLayer('drainage_buffer', setDrainageBuffer),
       fetch('/api/reviews', { headers })
         .then((r) => (r.ok ? r.json() : { logs: [] }))
         .then((d) => setReviewLogs(d.logs || []))
@@ -128,130 +112,30 @@ export default function App() {
     loadAllData();
   }, [token, loadAllData]);
 
-  // Compute encroaching building IDs (REQ-011)
-  const encroachingIds = useMemo(() => {
-    const ids = new Set();
-    if (!buildings?.features || !drainageBuffer?.features?.length) return ids;
-    for (const b of buildings.features) {
-      if (b.properties?.review_status === 'rejected') continue;
-      for (const buf of drainageBuffer.features) {
-        try {
-          if (turf.booleanIntersects(b, buf)) {
-            ids.add(b.properties?.id);
-          }
-        } catch {
-          // Ignore malformed geometry
-        }
-      }
-    }
-    return ids;
-  }, [buildings, drainageBuffer]);
+  const detectionStats = useMemo(() => {
+    const activeBuildings = (buildings?.features || []).filter(
+      (f) => f.properties?.review_status !== 'rejected'
+    ).length;
+    const activeRoads = (roads?.features || []).filter(
+      (f) => f.properties?.review_status !== 'rejected'
+    ).length;
+    const accepted = reviewLogs.filter((l) => l.decision === 'Accept').length;
+    const rejected = reviewLogs.filter((l) => l.decision === 'Reject').length;
+    return { activeBuildings, activeRoads, accepted, rejected };
+  }, [buildings, roads, reviewLogs]);
 
-  // Dynamic Ward Metrics & Gap Analysis (REQ-008, REQ-009)
-  const wardMetrics = useMemo(() => {
-    const wardFeat = wards?.features?.find((f) => f.properties?.ward_id === selectedWardId);
-    if (!wardFeat) return null;
-
-    const props = wardFeat.properties;
-    const population = Number(props.population || 1);
-    const threshold = Number(props.threshold_km_per_1000 || DEFAULT_THRESHOLD);
-
-    let totalRoadKm = 0;
-    if (roads?.features) {
-      for (const r of roads.features) {
-        if (r.properties?.review_status === 'rejected') continue;
-        try {
-          const center = turf.centerOfMass(r);
-          if (r.properties?.ward_id === selectedWardId || turf.booleanPointInPolygon(center, wardFeat)) {
-            totalRoadKm += turf.length(r, { units: 'kilometers' });
-          }
-        } catch {
-          // Skip invalid geometry
-        }
-      }
-    }
-
-    let buildingCount = 0;
-    const wardEncroachments = [];
-    if (buildings?.features) {
-      for (const b of buildings.features) {
-        if (b.properties?.review_status === 'rejected') continue;
-        try {
-          const center = turf.centerOfMass(b);
-          const inWard =
-            b.properties?.ward_id === selectedWardId || turf.booleanPointInPolygon(center, wardFeat);
-          if (inWard) {
-            buildingCount += 1;
-            if (encroachingIds.has(b.properties?.id)) {
-              wardEncroachments.push(b.properties?.id);
-            }
-          }
-        } catch {
-          // Skip invalid geometry
-        }
-      }
-    }
-
-    // REQ-008: (Total Road Length / Population) * 1000
-    const roadsPer1000 = (totalRoadKm / population) * 1000;
-    const isUnderserved = roadsPer1000 < threshold;
-    const targetKm = (threshold * population) / 1000;
-    const gapKm = Math.max(0, targetKm - totalRoadKm);
-
-    return {
-      wardId: props.ward_id,
-      wardName: props.ward_name,
-      population,
-      threshold,
-      totalRoadKm,
-      buildingCount,
-      roadsPer1000,
-      isUnderserved,
-      gapKm,
-      wardEncroachments,
-    };
-  }, [wards, roads, buildings, selectedWardId, encroachingIds]);
-
-  const handleMapClick = useCallback(
-    (latlng) => {
-      if (!wards?.features) return;
-      const pt = turf.point([latlng.lng, latlng.lat]);
-      for (const w of wards.features) {
-        if (turf.booleanPointInPolygon(pt, w)) {
-          setSelectedWardId(w.properties.ward_id);
-          setBudgetInfo(null);
-          return;
-        }
-      }
-    },
-    [wards]
-  );
-
-  // REQ-010: Calculate Budget
-  const handleCalculateBudget = () => {
-    if (!wardMetrics) return;
-    const estimatedCr = wardMetrics.gapKm * COST_PER_KM_CR;
-    setBudgetInfo({
-      gapKm: wardMetrics.gapKm,
-      estimatedCr,
-    });
-  };
-
-  // REQ-012: Manual rectangle drawn
   const handleManualBoxDrawn = (polygonGeoJson) => {
     const newId = `MAN-${Date.now().toString().slice(-5)}`;
     setReviewNotes('');
     setPendingReview({
       feature_id: newId,
       feature_type: 'manual_building',
-      ward_id: selectedWardId,
-      label: `Manual Building Annotation (${newId})`,
+      label: `Manual Structure Annotation (${newId})`,
       geometry: polygonGeoJson,
       confidence: 1.0,
     });
   };
 
-  // REQ-013 & REQ-014: Submit Accept/Reject to SQLite
   const submitReviewDecision = async (decision) => {
     if (!pendingReview) return;
     try {
@@ -265,7 +149,6 @@ export default function App() {
           feature_id: pendingReview.feature_id,
           feature_type: pendingReview.feature_type,
           decision,
-          ward_id: pendingReview.ward_id,
           geometry: pendingReview.geometry || null,
           notes: reviewNotes,
         }),
@@ -276,53 +159,10 @@ export default function App() {
         await loadAllData();
       }
     } catch {
-      // Keep modal open if network fails
+      // Keep modal open on network error
     }
   };
 
-  // REQ-015: Download DPR (CSV)
-  const handleDownloadDPR = () => {
-    if (!wardMetrics) return;
-    const estCost = (wardMetrics.gapKm * COST_PER_KM_CR).toFixed(2);
-    const headers = [
-      'Ward ID',
-      'Ward Name',
-      'Population',
-      'Total Road Length (km)',
-      'Building Count',
-      'Roads per 1000 People (km)',
-      'Threshold (km/1000)',
-      'Status',
-      'Road Gap (km)',
-      'Estimated Budget (INR Cr)',
-      'Drainage Buffer Encroachments',
-      'Generated At',
-    ];
-    const row = [
-      wardMetrics.wardId,
-      `"${wardMetrics.wardName}"`,
-      wardMetrics.population,
-      wardMetrics.totalRoadKm.toFixed(2),
-      wardMetrics.buildingCount,
-      wardMetrics.roadsPer1000.toFixed(2),
-      wardMetrics.threshold.toFixed(2),
-      wardMetrics.isUnderserved ? 'UNDERSERVED' : 'ADEQUATE',
-      wardMetrics.gapKm.toFixed(2),
-      estCost,
-      wardMetrics.wardEncroachments.length,
-      new Date().toISOString(),
-    ];
-    const csv = `${headers.join(',')}\n${row.join(',')}\n`;
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${wardMetrics.wardId}_DPR_Gap_Report.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  // REQ-016: Export Reviewed GeoJSON
   const handleExportGeoJSON = async () => {
     const res = await fetch('/api/export/geojson', {
       headers: { Authorization: `Bearer ${token}` },
@@ -337,50 +177,42 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  if (!authChecked) {
-    return null;
-  }
+  if (!authChecked) return null;
+  if (!token) return <LoginScreen onLogin={handleLogin} />;
 
-  if (!token) {
-    return <LoginScreen onLogin={handleLogin} />;
-  }
+  const meta = orthomosaic?.metadata;
 
   return (
     <div className="app-shell">
       <header className="topbar">
         <div className="topbar-left">
           <span className="brand-title">GeoHex</span>
-          <span className="offline-pill">Local Offline Mode</span>
+          <span className="offline-pill">Local Offline Video &amp; Drone Analyzer</span>
         </div>
         <div className="topbar-actions">
-          <button className="btn-top" onClick={() => setShowPipelineModal(true)}>
-            <Cpu size={14} />
-            Drone &amp; AI Pipeline
+          <button className="btn-top" onClick={() => setModalTab('video')}>
+            <Upload size={14} /> Upload Video
+          </button>
+          <button className="btn-top" onClick={() => setModalTab('live')}>
+            <Radio size={14} /> Live Drone Feed
           </button>
           <button className="btn-top" onClick={handleLogout}>
-            <LogOut size={14} />
-            Sign Out
+            <LogOut size={14} /> Sign Out
           </button>
         </div>
       </header>
 
       <div className="split-main">
-        {/* Left: Interactive Leaflet Drone Orthomosaic Map */}
+        {/* Left: Interactive Scene Panorama / Orthomosaic Canvas */}
         <div className="map-pane">
           <GeoHexMap
             orthomosaic={orthomosaic}
-            wards={wards}
+            imageVersion={imageVersion}
             roads={roads}
             buildings={buildings}
-            complaints={complaints}
-            drainageBuffer={drainageBuffer}
             showRoads={showRoads}
             showBuildings={showBuildings}
-            showComplaints={showComplaints}
             manualReviewMode={manualReviewMode}
-            selectedWardId={selectedWardId}
-            encroachingIds={encroachingIds}
-            onMapClick={handleMapClick}
             onFeatureReviewRequest={(feat) => {
               setReviewNotes('');
               setPendingReview(feat);
@@ -391,8 +223,8 @@ export default function App() {
           {manualReviewMode && (
             <div className="map-banner">
               <span>
-                <strong>Manual Review Active:</strong> Drag a rectangle to annotate a missing
-                building, or click any blue road / red building to Accept or Reject.
+                <strong>Manual Review Active:</strong> Drag a box to annotate a building/structure,
+                or click any blue path / red polygon to Accept or Reject.
               </span>
               <button
                 className="btn-secondary"
@@ -412,26 +244,71 @@ export default function App() {
 
           <div className="map-legend">
             <span className="legend-item">
-              <span className="swatch" style={{ background: '#2563eb' }} /> Roads
+              <span className="swatch" style={{ background: '#2563eb' }} /> Detected Roads / Paths
             </span>
             <span className="legend-item">
-              <span className="swatch" style={{ background: '#dc2626' }} /> Buildings
+              <span className="swatch" style={{ background: '#dc2626' }} /> Detected Buildings / Structures
             </span>
             <span className="legend-item">
-              <span className="swatch" style={{ background: '#facc15', borderRadius: '50%' }} />{' '}
-              Complaints
-            </span>
-            <span className="legend-item">
-              <span className="swatch" style={{ background: '#06b6d4' }} /> 30m Drainage Buffer
+              <span className="swatch" style={{ background: '#16a34a' }} /> Accepted
             </span>
           </div>
         </div>
 
-        {/* Right: Decision-Support Side Panel */}
+        {/* Right: Video & Detection Inspector */}
         <aside className="side-panel">
-          {/* Layer Controls */}
           <div className="panel-section">
-            <div className="section-title">Map Layers &amp; Review</div>
+            <div className="section-title">Video &amp; Live Drone Input</div>
+            <div className="action-row">
+              <button className="btn-primary" onClick={() => setModalTab('video')}>
+                <Upload size={14} /> Upload Video
+              </button>
+              <button
+                className="btn-primary"
+                style={{ background: '#0f766e' }}
+                onClick={() => setModalTab('live')}
+              >
+                <Radio size={14} /> Live Drone
+              </button>
+            </div>
+          </div>
+
+          <div className="panel-section">
+            <div className="section-title">Scene &amp; Detection Summary</div>
+            <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
+              {meta?.name || 'No Video Analyzed Yet'}
+            </div>
+            <div style={{ fontSize: 12, color: '#475569', marginBottom: 10 }}>
+              {meta?.stitch_method || 'Ready'} • {meta ? `${meta.width}×${meta.height} px` : '—'} •{' '}
+              {orthomosaic?.droneImageCount ?? 0} keyframes
+            </div>
+
+            <div className="metrics-grid">
+              <div className="metric-card">
+                <div className="metric-label">Detected Buildings</div>
+                <div className="metric-value">{detectionStats.activeBuildings}</div>
+              </div>
+              <div className="metric-card">
+                <div className="metric-label">Detected Roads / Paths</div>
+                <div className="metric-value">{detectionStats.activeRoads}</div>
+              </div>
+              <div className="metric-card">
+                <div className="metric-label">Accepted</div>
+                <div className="metric-value" style={{ color: '#15803d' }}>
+                  {detectionStats.accepted}
+                </div>
+              </div>
+              <div className="metric-card">
+                <div className="metric-label">Rejected</div>
+                <div className="metric-value" style={{ color: '#dc2626' }}>
+                  {detectionStats.rejected}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="panel-section">
+            <div className="section-title">Detection Layers &amp; Review</div>
             <div className="toggle-grid">
               <button
                 className={`toggle-btn ${showRoads ? 'active' : ''}`}
@@ -446,122 +323,22 @@ export default function App() {
                 <Building2 size={14} /> Show Buildings
               </button>
               <button
-                className={`toggle-btn ${showComplaints ? 'active' : ''}`}
-                onClick={() => setShowComplaints((v) => !v)}
-              >
-                <MapPin size={14} /> Show Citizen Complaints
-              </button>
-              <button
                 className={`toggle-btn ${manualReviewMode ? 'review-active' : ''}`}
+                style={{ gridColumn: '1 / -1' }}
                 onClick={() => setManualReviewMode((v) => !v)}
               >
-                <PenTool size={14} /> Start Manual Review
+                <PenTool size={14} /> Start Manual Review (Annotate / Verify)
               </button>
             </div>
           </div>
 
-          {/* Ward Metrics & Gap Analysis */}
-          {wardMetrics && (
-            <div className="panel-section">
-              <div className="section-title">
-                <span>Ward Infrastructure Summary</span>
-                <span style={{ fontWeight: 500, textTransform: 'none' }}>Click map to switch</span>
-              </div>
-
-              <div className="ward-header">
-                <div className="ward-name">{wardMetrics.wardName}</div>
-                <span
-                  className={`status-badge ${
-                    wardMetrics.isUnderserved ? 'status-underserved' : 'status-adequate'
-                  }`}
-                >
-                  {wardMetrics.isUnderserved ? 'UNDERSERVED' : 'ADEQUATE'}
-                </span>
-              </div>
-
-              <div className="metrics-grid">
-                <div className="metric-card">
-                  <div className="metric-label">Population</div>
-                  <div className="metric-value">{wardMetrics.population.toLocaleString()}</div>
-                </div>
-                <div className="metric-card">
-                  <div className="metric-label">Building Count</div>
-                  <div className="metric-value">{wardMetrics.buildingCount}</div>
-                </div>
-                <div className="metric-card">
-                  <div className="metric-label">Total Road Length</div>
-                  <div className="metric-value">{wardMetrics.totalRoadKm.toFixed(2)} km</div>
-                </div>
-                <div className="metric-card">
-                  <div className="metric-label">Roads per 1,000 people</div>
-                  <div
-                    className="metric-value"
-                    style={{ color: wardMetrics.isUnderserved ? '#dc2626' : '#15803d' }}
-                  >
-                    {wardMetrics.roadsPer1000.toFixed(2)} km
-                  </div>
-                </div>
-              </div>
-
-              <button
-                className="btn-primary"
-                style={{ marginTop: 12 }}
-                onClick={handleCalculateBudget}
-              >
-                <Calculator size={15} />
-                Calculate Budget
-              </button>
-
-              {budgetInfo && (
-                <div className="budget-result">
-                  <div>
-                    Road Gap to {wardMetrics.threshold} km/1,000 target:{' '}
-                    <strong>{budgetInfo.gapKm.toFixed(2)} km</strong>
-                  </div>
-                  <div className="budget-amount">₹{budgetInfo.estimatedCr.toFixed(2)} Cr</div>
-                  <div style={{ fontSize: 11, color: '#475569' }}>
-                    Estimated at ₹{COST_PER_KM_CR} Cr per km of paved municipal road
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* REQ-011: Drainage Buffer Encroachment Warning Box */}
-          {wardMetrics && wardMetrics.wardEncroachments.length > 0 && (
-            <div className="encroachment-box">
-              <div className="encroachment-title">
-                <AlertTriangle size={16} />
-                Drainage Buffer Encroachment
-              </div>
-              <div style={{ fontSize: 12 }}>
-                {wardMetrics.wardEncroachments.length} building(s) intersect the 30m stormwater
-                drainage buffer zone in this ward:
-              </div>
-              <div className="encroachment-list">
-                {wardMetrics.wardEncroachments.map((id) => (
-                  <span key={id} className="encroach-chip">
-                    {id}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Export & Reporting (REQ-015, REQ-016) */}
           <div className="panel-section">
-            <div className="section-title">Export &amp; Reporting</div>
-            <div className="action-row">
-              <button className="btn-secondary" onClick={handleDownloadDPR}>
-                <Download size={14} /> Download DPR
-              </button>
-              <button className="btn-secondary" onClick={handleExportGeoJSON}>
-                <FileDown size={14} /> Export GeoJSON
-              </button>
-            </div>
+            <div className="section-title">Export Detections</div>
+            <button className="btn-secondary" style={{ width: '100%' }} onClick={handleExportGeoJSON}>
+              <FileDown size={14} /> Export Reviewed GeoJSON
+            </button>
           </div>
 
-          {/* SQLite Manual Review Log (REQ-014) */}
           <div className="panel-section">
             <div className="section-title">
               <span>Manual Review Log (SQLite)</span>
@@ -570,8 +347,8 @@ export default function App() {
             <div className="review-log-list">
               {reviewLogs.length === 0 ? (
                 <div style={{ fontSize: 12, color: '#64748b' }}>
-                  No decisions logged yet. Use &ldquo;Start Manual Review&rdquo; to verify AI
-                  detections.
+                  No decisions logged yet. Use &ldquo;Start Manual Review&rdquo; to verify or
+                  annotate structures.
                 </div>
               ) : (
                 reviewLogs.map((log) => (
@@ -597,7 +374,6 @@ export default function App() {
         </aside>
       </div>
 
-      {/* REQ-013: Accept / Reject Popup Modal */}
       {pendingReview && (
         <div className="modal-backdrop">
           <div className="modal-card">
@@ -605,17 +381,17 @@ export default function App() {
             <p>
               <strong>{pendingReview.label}</strong>
               {pendingReview.confidence !== undefined && (
-                <> — AI Confidence: {(pendingReview.confidence * 100).toFixed(0)}%</>
+                <> — Confidence: {(pendingReview.confidence * 100).toFixed(0)}%</>
               )}
             </p>
             <div className="form-group">
-              <label htmlFor="review-notes">Officer Notes (optional)</label>
+              <label htmlFor="review-notes">Notes (optional)</label>
               <input
                 id="review-notes"
                 type="text"
                 value={reviewNotes}
                 onChange={(e) => setReviewNotes(e.target.value)}
-                placeholder="e.g., Confirmed rooftop from drone orthomosaic"
+                placeholder="e.g., Confirmed multi-story building"
               />
             </div>
             <div className="modal-actions">
@@ -637,11 +413,12 @@ export default function App() {
         </div>
       )}
 
-      {showPipelineModal && (
+      {modalTab && (
         <PipelineModal
           token={token}
           orthomosaic={orthomosaic}
-          onClose={() => setShowPipelineModal(false)}
+          initialTab={modalTab}
+          onClose={() => setModalTab(null)}
           onRefreshData={loadAllData}
         />
       )}
