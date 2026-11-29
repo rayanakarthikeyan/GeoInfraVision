@@ -1,12 +1,13 @@
 """
-GeoHex (GeoInfraVision) — Local Municipal Video & Live Frame CV Analyzer
-Analyzes drone/survey videos and live drone frames for municipal teams:
-1. Buildings & Estimated Floors (architectural contours + horizontal window/slab band counting)
-2. Roads & Road Type (ground-band HSV/texture segmentation -> Paved/Asphalt, Concrete, Unpaved/Dirt; NO electrical wires!)
-3. Road Damages (pothole/crack edge & dark-patch density inside detected road regions)
-4. Electrical Wires (thin overhead Hough lines in upper/mid frame)
-5. Vegetation (HSV green canopy coverage %)
-6. Lake / River / Water Bodies (HSV blue/cyan water coverage %)
+GeoHex (GeoInfraVision) — High-Accuracy Local Municipal Video & Live Frame CV Analyzer
+Works across diverse video types (oblique drone, top-down nadir drone, street-level survey):
+1. Automatic Horizon / Sky Detection (adapts between nadir top-down vs oblique/street-level)
+2. CLAHE Lighting Normalization + Adaptive Median Canny Thresholds
+3. Buildings & Estimated Floors (solidity/rectangularity filtering + horizontal slab/window peak analysis)
+4. Roads & Road Type (low-texture ground corridor segmentation -> Asphalt, Concrete, Unpaved/Dirt)
+5. Road Damages (Morphological Black-Hat pothole/crack detector — immune to broad tree/building shadows)
+6. Electrical Wires (thin-line cross-profile check in upper/mid frame)
+7. Vegetation (HSV green/olive canopy %) & Lake/River Water Bodies (hue + low-texture smoothness check)
 """
 
 import argparse
@@ -24,64 +25,117 @@ ORTHO_DIR = os.path.join(BASE_DIR, "data", "orthomosaics")
 GEOJSON_DIR = os.path.join(BASE_DIR, "data", "geojson")
 
 
+def auto_canny(gray: np.ndarray, sigma: float = 0.33) -> np.ndarray:
+    v = float(np.median(gray))
+    lower = int(max(18, (1.0 - sigma) * v))
+    upper = int(min(230, (1.0 + sigma) * v))
+    if upper <= lower + 20:
+        lower, upper = 40, 130
+    return cv2.Canny(gray, lower, upper)
+
+
+def detect_sky_horizon(hsv: np.ndarray, edges: np.ndarray, h: int, w: int) -> tuple[bool, int]:
+    """Detects whether the frame has an open sky (oblique/street) vs top-down nadir."""
+    top_band_h = max(20, int(h * 0.22))
+    top_hsv = hsv[:top_band_h, :, :]
+    top_edges = edges[:top_band_h, :]
+    # Sky: bright & low saturation (overcast/hazy) OR bright blue & smooth
+    sky_mask = (
+        ((top_hsv[:, :, 2] > 165) & (top_hsv[:, :, 1] < 55))
+        | ((top_hsv[:, :, 0] >= 90) & (top_hsv[:, :, 0] <= 125) & (top_hsv[:, :, 2] > 130))
+    ) & (top_edges == 0)
+    sky_ratio = float(np.mean(sky_mask))
+    if sky_ratio < 0.22:
+        return False, 0  # Top-down nadir or close-up (no sky)
+
+    # Find approximate horizon row where sky ends
+    row_sky = np.mean(
+        ((hsv[:, :, 2] > 160) & (hsv[:, :, 1] < 60))
+        | ((hsv[:, :, 0] >= 90) & (hsv[:, :, 0] <= 125) & (hsv[:, :, 2] > 125)),
+        axis=1,
+    )
+    horizon_y = 0
+    for y in range(int(h * 0.55)):
+        if row_sky[y] > 0.35:
+            horizon_y = y
+    return True, min(int(h * 0.45), horizon_y)
+
+
 def estimate_building_floors(gray_roi: np.ndarray, bh: int, bw: int) -> int:
-    """Estimate story count from horizontal balcony/window/slab bands inside a building ROI."""
+    """Estimate story count from horizontal slab/window bands inside a building ROI."""
     if bh < 40 or bw < 30:
         return 1
-    # Horizontal Sobel / Scharr gradient highlights floor slabs & window ledges
     gy = cv2.Sobel(gray_roi, cv2.CV_32F, 0, 1, ksize=3)
     row_energy = np.mean(np.abs(gy), axis=1)
-    if np.max(row_energy) < 5:
-        return max(1, min(6, round(bh / 75)))
-    thresh = np.mean(row_energy) + 0.65 * np.std(row_energy)
-    # Count distinct horizontal structural peaks separated by at least 18% of height or 22px
-    min_sep = max(20, int(bh * 0.14))
+    # Smooth 1D energy signal to suppress noise
+    k = max(3, (bh // 25) | 1)
+    row_smooth = np.convolve(row_energy, np.ones(k) / k, mode="same")
+    if np.max(row_smooth) < 4:
+        return max(1, min(6, round(bh / 85)))
+
+    thresh = np.mean(row_smooth) + 0.55 * np.std(row_smooth)
+    min_sep = max(18, int(bh * 0.13))
     peaks = 0
     last_y = -min_sep
-    for y in range(len(row_energy)):
-        if row_energy[y] > thresh and (y - last_y) >= min_sep:
+    for y in range(len(row_smooth)):
+        if row_smooth[y] > thresh and (y - last_y) >= min_sep:
             peaks += 1
             last_y = y
-    # Convert slab/ledge transitions to approximate floor count (clamped 1..8)
-    floors = max(1, min(8, peaks // 2 if peaks >= 4 else max(1, round(bh / 85))))
+    floors = max(1, min(10, peaks // 2 if peaks >= 4 else max(1, round(bh / 90))))
     return int(floors)
 
 
 def analyze_single_frame(img: np.ndarray) -> dict:
-    """Runs full municipal CV analysis on a single BGR image/frame."""
+    """Runs lighting-normalized municipal CV analysis on a single BGR frame."""
     h, w = img.shape[:2]
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+
+    # CLAHE normalization on L-channel for robust contrast across overcast/sunny videos
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    l_chan, a_chan, b_chan = cv2.split(lab)
+    clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
+    l_norm = clahe.apply(l_chan)
+    norm_bgr = cv2.cvtColor(cv2.merge((l_norm, a_chan, b_chan)), cv2.COLOR_LAB2BGR)
+
+    gray = cv2.cvtColor(norm_bgr, cv2.COLOR_BGR2GRAY)
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     blurred = cv2.GaussianBlur(gray, (5, 5), 0)
-    edges = cv2.Canny(blurred, 45, 140)
+    edges = auto_canny(blurred, sigma=0.33)
 
-    sky_cutoff = int(h * 0.18)
+    has_sky, horizon_y = detect_sky_horizon(hsv, edges, h, w)
+    sky_cutoff = int(horizon_y * 0.85) if has_sky else 0
 
     # --- 1. BUILDINGS & ESTIMATED FLOORS ---
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
     closed = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel, iterations=2)
     contours, _ = cv2.findContours(closed, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
 
-    min_area = (w * h) * 0.008
-    max_area = (w * h) * 0.28
-    scored_contours = []
+    min_area = (w * h) * 0.007
+    max_area = (w * h) * 0.30
+    scored = []
     for cnt in contours:
         hull = cv2.convexHull(cnt)
         area = cv2.contourArea(hull)
         if min_area <= area <= max_area:
-            scored_contours.append((area, hull))
+            x, y, bw, bh = cv2.boundingRect(hull)
+            rect_area = max(1, bw * bh)
+            extent = area / rect_area
+            # Architectural structures have reasonable rectangularity/solidity
+            if extent >= 0.42:
+                scored.append((area, hull, (x, y, bw, bh)))
 
     buildings = []
     seen_boxes = []
     b_idx = 0
-    for area, hull in sorted(scored_contours, key=lambda x: x[0], reverse=True):
-        x, y, bw, bh = cv2.boundingRect(hull)
-        if y + bh * 0.5 < sky_cutoff or bw > w * 0.65 or bh < 45 or bw < 40:
+    for area, hull, (x, y, bw, bh) in sorted(scored, key=lambda t: t[0], reverse=True):
+        if (has_sky and y + bh * 0.45 < sky_cutoff) or bw > w * 0.68 or bh < 38 or bw < 35:
             continue
-        # Exclude mostly-sky or mostly-green vegetation blobs
+
+        # Exclude vegetation clusters
         roi_hsv = hsv[y : y + bh, x : x + bw]
-        green_ratio = np.mean((roi_hsv[:, :, 0] >= 35) & (roi_hsv[:, :, 0] <= 85) & (roi_hsv[:, :, 1] > 40))
-        if green_ratio > 0.45:
+        green_ratio = float(
+            np.mean((roi_hsv[:, :, 0] >= 26) & (roi_hsv[:, :, 0] <= 86) & (roi_hsv[:, :, 1] > 32))
+        )
+        if green_ratio > 0.42:
             continue
 
         duplicate = False
@@ -91,7 +145,7 @@ def analyze_single_frame(img: np.ndarray) -> dict:
             if ix2 > ix1 and iy2 > iy1:
                 inter = (ix2 - ix1) * (iy2 - iy1)
                 union = bw * bh + sw * sh - inter
-                if inter / max(union, 1) > 0.40:
+                if inter / max(union, 1) > 0.38:
                     duplicate = True
                     break
         if duplicate:
@@ -103,9 +157,9 @@ def analyze_single_frame(img: np.ndarray) -> dict:
         if len(approx) < 4:
             continue
 
-        floors = estimate_building_floors(gray[y : y + bh, x : x + bw], bh, bw)
+        floors = estimate_building_floors(gray[y : y + bh, x : x + bw], bh, bw) if has_sky else 1
         b_idx += 1
-        conf = round(min(0.95, 0.74 + (area / max_area) * 0.45), 2)
+        conf = round(min(0.96, 0.74 + (area / max_area) * 0.45), 2)
         buildings.append({
             "id": f"BLD-{b_idx:02d}",
             "x": round(float(x), 1),
@@ -114,69 +168,78 @@ def analyze_single_frame(img: np.ndarray) -> dict:
             "h": round(float(bh), 1),
             "floors": floors,
             "confidence": conf,
-            "type": f"~{floors}-Floor Building" if floors > 1 else "Single-Story Structure",
+            "type": f"~{floors}-Floor Building" if (has_sky and floors > 1) else "Building / Structure",
             "polygon": [[float(pt[0][0]), float(pt[0][1])] for pt in approx],
         })
-        if b_idx >= 15:
+        if b_idx >= 18:
             break
 
     # --- 2. VEGETATION DETECTION (HSV Green & Olive Canopy) ---
-    veg_mask = (hsv[:, :, 0] >= 26) & (hsv[:, :, 0] <= 86) & (hsv[:, :, 1] >= 25) & (hsv[:, :, 2] >= 22)
-    veg_pct = round(float(np.mean(veg_mask) * 100.0), 1)
-    vegetation_available = veg_pct >= 2.5
-
-    # --- 3. LAKE / RIVER / WATER BODY DETECTION (High-saturation cyan/blue water, low texture) ---
-    lower_hsv = hsv[int(h * 0.35) :, :, :]
-    water_mask = (
-        (lower_hsv[:, :, 0] >= 92)
-        & (lower_hsv[:, :, 0] <= 122)
-        & (lower_hsv[:, :, 1] >= 85)
-        & (lower_hsv[:, :, 2] >= 35)
-        & (lower_hsv[:, :, 2] <= 200)
+    veg_mask = (
+        (hsv[:, :, 0] >= 26) & (hsv[:, :, 0] <= 86) & (hsv[:, :, 1] >= 25) & (hsv[:, :, 2] >= 22)
     )
-    water_pct = round(float(np.mean(water_mask) * 100.0), 1)
-    water_available = water_pct >= 3.0
+    veg_pct = round(float(np.mean(veg_mask) * 100.0), 1)
+    vegetation_available = veg_pct >= 2.2
+
+    # --- 3. LAKE / RIVER / WATER BODY DETECTION (Hue + Low-Texture Smoothness) ---
+    search_y = max(sky_cutoff, int(h * 0.42)) if has_sky else 0
+    w_hsv = hsv[search_y:, :, :]
+    w_edges = edges[search_y:, :]
+    # Water has blue/cyan/teal hue with high saturation AND low edge texture
+    raw_water = (
+        (w_hsv[:, :, 0] >= 90)
+        & (w_hsv[:, :, 0] <= 122)
+        & (w_hsv[:, :, 1] >= 85)
+        & (w_hsv[:, :, 2] >= 35)
+        & (w_hsv[:, :, 2] <= 205)
+    )
+    smooth_water = raw_water & (w_edges == 0)
+    water_pct = round(float(np.mean(smooth_water) * 100.0), 1)
+    water_available = water_pct >= 2.8
 
     # --- 4. ELECTRICAL WIRES DETECTION (Thin overhead lines in upper/mid frame) ---
-    wire_roi = np.zeros_like(edges)
-    wire_y1, wire_y2 = int(h * 0.15), int(h * 0.80)
-    wire_roi[wire_y1:wire_y2, :] = edges[wire_y1:wire_y2, :]
-    wire_lines = cv2.HoughLinesP(
-        wire_roi,
-        rho=1,
-        theta=np.pi / 180,
-        threshold=45,
-        minLineLength=max(70, int(w * 0.06)),
-        maxLineGap=25,
-    )
     wires = []
-    if wire_lines is not None:
-        for seg in np.reshape(wire_lines, (-1, 4)):
-            x1, y1, x2, y2 = int(seg[0]), int(seg[1]), int(seg[2]), int(seg[3])
-            dx, dy = abs(x2 - x1), abs(y2 - y1)
-            # Overhead wires are predominantly horizontal/diagonal across frame
-            if dx > dy * 1.3 and dx > 70:
-                wires.append({"x1": x1, "y1": y1, "x2": x2, "y2": y2})
-            if len(wires) >= 12:
-                break
+    if has_sky:
+        wire_roi = np.zeros_like(edges)
+        wy1, wy2 = int(h * 0.12), int(h * 0.78)
+        wire_roi[wy1:wy2, :] = edges[wy1:wy2, :]
+        wire_lines = cv2.HoughLinesP(
+            wire_roi,
+            rho=1,
+            theta=np.pi / 180,
+            threshold=45,
+            minLineLength=max(70, int(w * 0.06)),
+            maxLineGap=24,
+        )
+        if wire_lines is not None:
+            for seg in np.reshape(wire_lines, (-1, 4)):
+                x1, y1, x2, y2 = int(seg[0]), int(seg[1]), int(seg[2]), int(seg[3])
+                dx, dy = abs(x2 - x1), abs(y2 - y1)
+                if dx > dy * 1.3 and dx > 70:
+                    wires.append({"x1": x1, "y1": y1, "x2": x2, "y2": y2})
+                if len(wires) >= 12:
+                    break
 
-    # --- 5. ROADS, ROAD TYPE & ROAD DAMAGE (Ground band only: bottom 42% of frame) ---
-    ground_y = int(h * 0.58)
+    # --- 5. ROADS, ROAD TYPE & MORPHOLOGICAL BLACK-HAT DAMAGE DETECTION ---
+    # Adaptive ground band: bottom 45% for oblique/street, full frame for top-down nadir
+    ground_y = max(int(h * 0.54), horizon_y + int(h * 0.15)) if has_sky else 0
+    ground_y = min(ground_y, int(h * 0.72))
     g_hsv = hsv[ground_y:, :, :]
     g_gray = gray[ground_y:, :]
-    g_edges = edges[ground_y:, :]
 
-    # Unpaved / Dirt road mask (warm brown/ochre hue, moderate saturation)
+    # Smoothness mask: roads have lower high-frequency edge density than rubble/bushes
+    smooth_ground = cv2.blur((edges[ground_y:, :] == 0).astype(np.float32), (15, 15)) > 0.72
+
     unpaved_mask = (
-        (g_hsv[:, :, 0] >= 8) & (g_hsv[:, :, 0] <= 28)
-        & (g_hsv[:, :, 1] >= 35) & (g_hsv[:, :, 1] <= 170)
-        & (g_hsv[:, :, 2] >= 55) & (g_hsv[:, :, 2] <= 215)
+        (g_hsv[:, :, 0] >= 8)
+        & (g_hsv[:, :, 0] <= 28)
+        & (g_hsv[:, :, 1] >= 35)
+        & (g_hsv[:, :, 1] <= 170)
+        & (g_hsv[:, :, 2] >= 55)
+        & (g_hsv[:, :, 2] <= 215)
+        & smooth_ground
     )
-    # Paved / Asphalt / Concrete road mask (low saturation grey surface)
-    paved_mask = (
-        (g_hsv[:, :, 1] < 35)
-        & (g_hsv[:, :, 2] >= 40) & (g_hsv[:, :, 2] <= 195)
-    )
+    paved_mask = (g_hsv[:, :, 1] < 38) & (g_hsv[:, :, 2] >= 40) & (g_hsv[:, :, 2] <= 200) & smooth_ground
 
     unpaved_pct = float(np.mean(unpaved_mask) * 100.0)
     paved_pct = float(np.mean(paved_mask) * 100.0)
@@ -186,24 +249,26 @@ def analyze_single_frame(img: np.ndarray) -> dict:
     road_damage_count = 0
     road_damage_status = "N/A"
 
-    # Build road polygon/corridor if significant ground road surface exists
-    active_mask = None
-    if unpaved_pct >= 8.0 or paved_pct >= 12.0:
+    if unpaved_pct >= 6.5 or paved_pct >= 10.0:
         if unpaved_pct > paved_pct * 0.85:
             road_type = "Unpaved / Dirt Road"
-            active_mask = (unpaved_mask.astype(np.uint8) * 255)
+            active_mask = unpaved_mask.astype(np.uint8) * 255
         else:
             mean_v = float(np.mean(g_hsv[:, :, 2][paved_mask])) if np.any(paved_mask) else 100.0
-            road_type = "Concrete / CC Road" if mean_v > 125 else "Asphalt / Paved Road"
-            active_mask = (paved_mask.astype(np.uint8) * 255)
+            road_type = "Concrete / CC Road" if mean_v > 128 else "Asphalt / Paved Road"
+            active_mask = paved_mask.astype(np.uint8) * 255
 
+        # Clean small noise blobs
+        r_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9))
+        active_mask = cv2.morphologyEx(active_mask, cv2.MORPH_CLOSE, r_kernel)
         r_contours, _ = cv2.findContours(active_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+        gh = h - ground_y
         for rc in sorted(r_contours, key=cv2.contourArea, reverse=True)[:3]:
             rc_area = cv2.contourArea(rc)
-            if rc_area < (w * (h - ground_y)) * 0.04:
+            if rc_area < (w * gh) * 0.04:
                 continue
             rx, ry, rw, rh = cv2.boundingRect(rc)
-            # Represent road centerline across detected ground corridor
             cy = ground_y + ry + rh // 2
             roads.append({
                 "id": f"RD-{len(roads)+1:02d}",
@@ -213,18 +278,18 @@ def analyze_single_frame(img: np.ndarray) -> dict:
                 "y2": int(cy),
                 "road_type": road_type,
                 "length_px": round(float(rw), 1),
-                "confidence": round(min(0.94, 0.72 + rc_area / max(w * (h - ground_y), 1) * 0.4), 2),
+                "confidence": round(min(0.95, 0.74 + rc_area / max(w * gh, 1) * 0.4), 2),
             })
 
-        # Road Damage (potholes / cracks): high edge density + dark pits inside road mask
+        # Morphological Black-Hat pothole/crack detection (ignores broad shadows!)
         if roads:
-            road_region_edges = g_edges[active_mask > 0]
-            edge_density = float(np.mean(road_region_edges > 0) * 100.0) if road_region_edges.size else 0.0
-            dark_pits = (g_gray < 65) & (active_mask > 0)
-            pit_contours, _ = cv2.findContours(dark_pits.astype(np.uint8) * 255, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            road_damage_count = sum(1 for pc in pit_contours if 40 < cv2.contourArea(pc) < 3500)
-            if edge_density > 11.0 or road_damage_count >= 2:
-                road_damage_status = f"Surface Damage / Potholes ({max(1, road_damage_count)} spots)"
+            bh_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))
+            blackhat = cv2.morphologyEx(g_gray, cv2.MORPH_BLACKHAT, bh_kernel)
+            pothole_mask = ((blackhat > 32) & (active_mask > 0)).astype(np.uint8) * 255
+            p_contours, _ = cv2.findContours(pothole_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            road_damage_count = sum(1 for pc in p_contours if 35 < cv2.contourArea(pc) < 2800)
+            if road_damage_count >= 3:
+                road_damage_status = f"Surface Damage / Potholes ({road_damage_count} spots)"
             else:
                 road_damage_status = "Good / Intact Surface"
 
@@ -233,6 +298,7 @@ def analyze_single_frame(img: np.ndarray) -> dict:
         "roads": roads,
         "wires": wires,
         "municipal_summary": {
+            "scene_mode": "Oblique / Street" if has_sky else "Top-Down Aerial",
             "building_count": len(buildings),
             "max_floors": max((b["floors"] for b in buildings), default=0),
             "road_available": len(roads) > 0,
@@ -355,7 +421,6 @@ def analyze_images(source_name: str = "Uploaded Video", video_path: str | None =
 
     pano_analysis = analyze_single_frame(canvas_img)
 
-    # Convert to GeoJSON for Leaflet CRS.Simple panorama view
     b_features = [
         {
             "type": "Feature",

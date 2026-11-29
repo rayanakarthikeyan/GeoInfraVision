@@ -17,20 +17,21 @@
   ],
   "stitch_method": "OpenCV Panorama Stitch",
   "image_count": 24,
-  "buildings_detected": 2,
+  "buildings_detected": 3,
   "roads_detected": 1,
   "municipal_summary": {
-    "building_count": 2,
-    "max_floors": 2,
+    "scene_mode": "Oblique / Street",
+    "building_count": 3,
+    "max_floors": 3,
     "road_available": true,
     "road_type": "Asphalt / Paved Road",
-    "road_damage": "Surface Damage / Potholes (59 spots)",
+    "road_damage": "Surface Damage / Potholes (54 spots)",
     "electrical_wires_available": true,
     "electrical_wire_count": 12,
-    "vegetation_available": false,
+    "vegetation_available": true,
     "vegetation_pct": 2.4,
     "water_body_available": false,
-    "water_body_pct": 1.9
+    "water_body_pct": 1.7
   },
   "timeline_samples": 33
 }

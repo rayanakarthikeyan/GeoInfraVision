@@ -7,8 +7,8 @@
         "id": "RD-01",
         "name": "Asphalt / Paved Road",
         "surface": "Asphalt / Paved Road",
-        "length_px": 814.0,
-        "confidence": 0.76,
+        "length_px": 948.0,
+        "confidence": 0.81,
         "source": "cv_municipal_detector",
         "review_status": "pending"
       },
@@ -16,12 +16,12 @@
         "type": "LineString",
         "coordinates": [
           [
-            456,
-            89
+            327,
+            142
           ],
           [
-            1270,
-            89
+            1275,
+            142
           ]
         ]
       }
