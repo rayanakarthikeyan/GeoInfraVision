@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
+  Download,
   FileDown,
+  FileText,
   Film,
   LogOut,
   Map as MapIcon,
@@ -14,6 +16,11 @@ import LoginScreen from './components/LoginScreen.jsx';
 import GeoHexMap from './components/GeoHexMap.jsx';
 import LiveVideoPlayer from './components/LiveVideoPlayer.jsx';
 import PipelineModal from './components/PipelineModal.jsx';
+import {
+  buildMunicipalInsights,
+  downloadInsightsCSV,
+  downloadPrintableBrief,
+} from './utils/municipalInsights.js';
 
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem('geohex_token') || '');
@@ -203,6 +210,10 @@ export default function App() {
 
   const meta = orthomosaic?.metadata;
   const hasVideo = Boolean(orthomosaic?.videoUrl);
+  const municipalInsights = useMemo(
+    () => buildMunicipalInsights(meta, timeline?.samples || []),
+    [meta, timeline]
+  );
 
   return (
     <div className="app-shell">
@@ -464,6 +475,57 @@ export default function App() {
                   <PenTool size={14} /> Start Manual Review (Annotate / Verify)
                 </button>
               )}
+            </div>
+          </div>
+
+          <div className="panel-section">
+            <div className="section-title">Municipal Insights &amp; Suggestions</div>
+            <div className="review-log-list" style={{ maxHeight: 220, marginBottom: 10 }}>
+              {municipalInsights.map((item) => (
+                <div
+                  key={item.category}
+                  className="review-log-item"
+                  style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
+                    <strong>{item.category}</strong>
+                    <span
+                      className={`decision-pill ${
+                        item.priority === 'High'
+                          ? 'decision-reject'
+                          : item.priority === 'Medium'
+                          ? ''
+                          : 'decision-accept'
+                      }`}
+                      style={
+                        item.priority === 'Medium'
+                          ? { background: '#fef3c7', color: '#92400e' }
+                          : undefined
+                      }
+                    >
+                      {item.priority}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12, color: '#0f172a' }}>{item.finding}</div>
+                  <div style={{ fontSize: 11, color: '#1d4ed8' }}>
+                    <strong>Suggestion:</strong> {item.suggestion}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="action-row">
+              <button
+                className="btn-primary"
+                onClick={() => downloadInsightsCSV(meta?.name || 'GeoHex_Survey', municipalInsights)}
+              >
+                <Download size={14} /> Report (CSV)
+              </button>
+              <button
+                className="btn-secondary"
+                onClick={() => downloadPrintableBrief(meta?.name || 'GeoHex_Survey', municipalInsights)}
+              >
+                <FileText size={14} /> Action Brief
+              </button>
             </div>
           </div>
 
