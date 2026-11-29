@@ -31,6 +31,7 @@ export default function PipelineModal({ token, orthomosaic, initialTab = 'video'
 
   const videoElRef = useRef(null);
   const simCanvasRef = useRef(null);
+  const liveOverlayRef = useRef(null);
   const mediaStreamRef = useRef(null);
 
   // Tab 3: Stitch & AI
@@ -160,7 +161,51 @@ export default function PipelineModal({ token, orthomosaic, initialTab = 'video'
         });
         if (res.ok) {
           const data = await res.json();
-          if (data.ok) setLiveAnalysis(data);
+          if (data.ok) {
+            setLiveAnalysis(data);
+            const ov = liveOverlayRef.current;
+            if (ov) {
+              const ctx = ov.getContext('2d');
+              ctx.clearRect(0, 0, ov.width, ov.height);
+              const sx = ov.width / (data.width || ov.width);
+              const sy = ov.height / (data.height || ov.height);
+              if (data.wires) {
+                ctx.save();
+                ctx.strokeStyle = '#facc15';
+                ctx.lineWidth = 2;
+                ctx.setLineDash([5, 4]);
+                for (const w of data.wires) {
+                  ctx.beginPath();
+                  ctx.moveTo(w.x1 * sx, w.y1 * sy);
+                  ctx.lineTo(w.x2 * sx, w.y2 * sy);
+                  ctx.stroke();
+                }
+                ctx.restore();
+              }
+              if (data.roads) {
+                ctx.strokeStyle = '#3b82f6';
+                ctx.lineWidth = 3;
+                for (const r of data.roads) {
+                  ctx.beginPath();
+                  ctx.moveTo(r.x1 * sx, r.y1 * sy);
+                  ctx.lineTo(r.x2 * sx, r.y2 * sy);
+                  ctx.stroke();
+                }
+              }
+              if (data.buildings) {
+                for (const b of data.buildings) {
+                  ctx.strokeStyle = '#ef4444';
+                  ctx.lineWidth = 2;
+                  ctx.strokeRect(b.x * sx, b.y * sy, b.w * sx, b.h * sy);
+                  ctx.fillStyle = '#dc2626';
+                  ctx.fillRect(b.x * sx, Math.max(0, b.y * sy - 16), 72, 16);
+                  ctx.fillStyle = '#fff';
+                  ctx.font = 'bold 10px sans-serif';
+                  ctx.fillText(`${b.id} ~${b.floors || 1}F`, b.x * sx + 4, Math.max(12, b.y * sy - 4));
+                }
+              }
+            }
+          }
         }
       } catch {}
     }, 1500);
@@ -608,6 +653,20 @@ export default function PipelineModal({ token, orthomosaic, initialTab = 'video'
                     {telemetry.battery}%
                   </div>
                 </>
+              )}
+              {connected && (
+                <canvas
+                  ref={liveOverlayRef}
+                  width={580}
+                  height={210}
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    width: '100%',
+                    height: '100%',
+                    pointerEvents: 'none',
+                  }}
+                />
               )}
             </div>
 

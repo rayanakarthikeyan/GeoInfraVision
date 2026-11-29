@@ -264,6 +264,7 @@ export default function App() {
         <div className="map-pane">
           {viewMode === 'video' && hasVideo ? (
             <LiveVideoPlayer
+              key={orthomosaic.videoUrl}
               videoUrl={orthomosaic.videoUrl}
               timeline={timeline}
               showRoads={showRoads}
