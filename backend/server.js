@@ -49,8 +49,9 @@ const ALLOWED_LAYERS = new Set(['wards', 'roads', 'buildings', 'drainage_buffer'
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
-// Serve local orthomosaic imagery
+// Serve local orthomosaic imagery & uploaded drone videos (supports HTTP Range seeking)
 app.use('/orthomosaics', express.static(ORTHO_DIR));
+app.use('/videos', express.static(VIDEO_DIR));
 
 function requireAuth(req, res, next) {
   const authHeader = req.headers.authorization || '';
@@ -107,9 +108,22 @@ app.get('/api/orthomosaic', requireAuth, (_req, res) => {
   res.json({
     metadata,
     imageUrl: metadata ? `/orthomosaics/${metadata.image_file}` : null,
+    videoUrl: metadata?.video_file ? `/videos/${metadata.video_file}` : null,
     droneImageCount: droneImages.length,
     droneImages: droneImages.slice(0, 20),
   });
+});
+
+app.get('/api/video/timeline', requireAuth, (_req, res) => {
+  const tlPath = path.join(GEOJSON_DIR, 'video_timeline.json');
+  if (!fs.existsSync(tlPath)) {
+    return res.json({ duration_sec: 0, width: 0, height: 0, samples: [] });
+  }
+  try {
+    res.json(JSON.parse(fs.readFileSync(tlPath, 'utf-8')));
+  } catch {
+    res.status(422).json({ error: 'Corrupted video_timeline.json' });
+  }
 });
 
 function readGeoJsonSafe(layer) {
@@ -357,8 +371,8 @@ app.post('/api/drone/upload-video', requireAuth, uploadVideo.single('video'), (r
       return res.json({ file: req.file.filename, sizeBytes: req.file.size, ...ingestParsed });
     }
 
-    // Automatically stitch & run CV detection on extracted keyframes
-    const analyzer = spawn(PYTHON_BIN, [analyzeScript, '--source', req.file.originalname], {
+    // Automatically stitch & run CV detection + timeline on extracted keyframes & video
+    const analyzer = spawn(PYTHON_BIN, [analyzeScript, '--source', req.file.originalname, '--video', req.file.path], {
       cwd: ROOT_DIR,
     });
     let aOut = '';
@@ -428,6 +442,32 @@ app.post('/api/drone/capture-frame', requireAuth, (req, res) => {
     .readdirSync(DRONE_DIR)
     .filter((f) => /\.(jpe?g|png|tif?f)$/i.test(f)).length;
   res.status(201).json({ filename, totalImages });
+});
+
+// Analyze a single live drone frame in real time for municipal detailings
+app.post('/api/drone/analyze-frame', requireAuth, (req, res) => {
+  const { imageDataUrl } = req.body || {};
+  if (!imageDataUrl || typeof imageDataUrl !== 'string' || !imageDataUrl.startsWith('data:image/')) {
+    return res.status(400).json({ error: 'Valid base64 imageDataUrl is required.' });
+  }
+  const base64Data = imageDataUrl.split(',')[1];
+  const tempPath = path.join(DATA_DIR, `live_temp_${Date.now()}.jpg`);
+  fs.writeFileSync(tempPath, Buffer.from(base64Data, 'base64'));
+
+  const analyzeScript = path.join(PIPELINE_DIR, 'video_analyze.py');
+  const child = spawn(PYTHON_BIN, [analyzeScript, '--frame', tempPath], { cwd: ROOT_DIR });
+
+  let stdout = '';
+  child.stdout.on('data', (d) => { stdout += d.toString(); });
+  child.on('close', () => {
+    try { fs.unlinkSync(tempPath); } catch {}
+    try {
+      const lines = stdout.trim().split('\n');
+      res.json(JSON.parse(lines[lines.length - 1]));
+    } catch {
+      res.status(500).json({ ok: false, error: 'Failed to parse live frame analysis.' });
+    }
+  });
 });
 
 // Serve built React frontend in production/offline mode

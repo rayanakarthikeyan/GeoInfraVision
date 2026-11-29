@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   FileDown,
+  Film,
   LogOut,
+  Map as MapIcon,
   PenTool,
   Radio,
   Route,
@@ -10,6 +12,7 @@ import {
 } from 'lucide-react';
 import LoginScreen from './components/LoginScreen.jsx';
 import GeoHexMap from './components/GeoHexMap.jsx';
+import LiveVideoPlayer from './components/LiveVideoPlayer.jsx';
 import PipelineModal from './components/PipelineModal.jsx';
 
 export default function App() {
@@ -18,10 +21,19 @@ export default function App() {
 
   const [orthomosaic, setOrthomosaic] = useState(null);
   const [imageVersion, setImageVersion] = useState(1);
+  const [timeline, setTimeline] = useState(null);
   const [roads, setRoads] = useState(null);
   const [buildings, setBuildings] = useState(null);
   const [reviewLogs, setReviewLogs] = useState([]);
   const [layerErrors, setLayerErrors] = useState([]);
+
+  // Viewport mode: 'video' (live playback + overlays) | 'panorama' (stitched map)
+  const [viewMode, setViewMode] = useState('video');
+
+  // Live video telemetry & frame detections
+  const [liveSample, setLiveSample] = useState(null);
+  const [liveTime, setLiveTime] = useState(0);
+  const [liveDuration, setLiveDuration] = useState(0);
 
   // Layer toggles
   const [showRoads, setShowRoads] = useState(true);
@@ -84,8 +96,10 @@ export default function App() {
         return;
       }
       if (orthoRes.ok) {
-        setOrthomosaic(await orthoRes.json());
+        const orthoData = await orthoRes.json();
+        setOrthomosaic(orthoData);
         setImageVersion((v) => v + 1);
+        if (!orthoData.videoUrl) setViewMode('panorama');
       }
     } catch {
       errors.push('Failed to load scene metadata.');
@@ -94,6 +108,13 @@ export default function App() {
     await Promise.all([
       fetchLayer('roads', setRoads),
       fetchLayer('buildings', setBuildings),
+      fetch('/api/video/timeline', { headers })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((tl) => {
+          setTimeline(tl);
+          if (tl?.samples?.length) setLiveSample(tl.samples[0]);
+        })
+        .catch(() => {}),
       fetch('/api/reviews', { headers })
         .then((r) => (r.ok ? r.json() : { logs: [] }))
         .then((d) => setReviewLogs(d.logs || []))
@@ -181,6 +202,7 @@ export default function App() {
   if (!token) return <LoginScreen onLogin={handleLogin} />;
 
   const meta = orthomosaic?.metadata;
+  const hasVideo = Boolean(orthomosaic?.videoUrl);
 
   return (
     <div className="app-shell">
@@ -188,6 +210,30 @@ export default function App() {
         <div className="topbar-left">
           <span className="brand-title">GeoHex</span>
           <span className="offline-pill">Local Offline Video &amp; Drone Analyzer</span>
+          {hasVideo && (
+            <div style={{ display: 'flex', gap: 6, marginLeft: 10 }}>
+              <button
+                className="btn-top"
+                style={{
+                  background: viewMode === 'video' ? '#2563eb' : '#1e293b',
+                  borderColor: viewMode === 'video' ? '#3b82f6' : '#334155',
+                }}
+                onClick={() => setViewMode('video')}
+              >
+                <Film size={13} /> Live Video Player
+              </button>
+              <button
+                className="btn-top"
+                style={{
+                  background: viewMode === 'panorama' ? '#2563eb' : '#1e293b',
+                  borderColor: viewMode === 'panorama' ? '#3b82f6' : '#334155',
+                }}
+                onClick={() => setViewMode('panorama')}
+              >
+                <MapIcon size={13} /> Stitched Panorama
+              </button>
+            </div>
+          )}
         </div>
         <div className="topbar-actions">
           <button className="btn-top" onClick={() => setModalTab('video')}>
@@ -203,37 +249,67 @@ export default function App() {
       </header>
 
       <div className="split-main">
-        {/* Left: Interactive Scene Panorama / Orthomosaic Canvas */}
+        {/* Left: Live Video Player OR Stitched Panorama Canvas */}
         <div className="map-pane">
-          <GeoHexMap
-            orthomosaic={orthomosaic}
-            imageVersion={imageVersion}
-            roads={roads}
-            buildings={buildings}
-            showRoads={showRoads}
-            showBuildings={showBuildings}
-            manualReviewMode={manualReviewMode}
-            onFeatureReviewRequest={(feat) => {
-              setReviewNotes('');
-              setPendingReview(feat);
-            }}
-            onManualBoxDrawn={handleManualBoxDrawn}
-          />
+          {viewMode === 'video' && hasVideo ? (
+            <LiveVideoPlayer
+              videoUrl={orthomosaic.videoUrl}
+              timeline={timeline}
+              showRoads={showRoads}
+              showBuildings={showBuildings}
+              token={token}
+              onLiveUpdate={(sample, t, dur) => {
+                setLiveSample(sample);
+                setLiveTime(t);
+                setLiveDuration(dur);
+              }}
+              onFrameCaptured={loadAllData}
+            />
+          ) : (
+            <>
+              <GeoHexMap
+                orthomosaic={orthomosaic}
+                imageVersion={imageVersion}
+                roads={roads}
+                buildings={buildings}
+                showRoads={showRoads}
+                showBuildings={showBuildings}
+                manualReviewMode={manualReviewMode}
+                onFeatureReviewRequest={(feat) => {
+                  setReviewNotes('');
+                  setPendingReview(feat);
+                }}
+                onManualBoxDrawn={handleManualBoxDrawn}
+              />
 
-          {manualReviewMode && (
-            <div className="map-banner">
-              <span>
-                <strong>Manual Review Active:</strong> Drag a box to annotate a building/structure,
-                or click any blue path / red polygon to Accept or Reject.
-              </span>
-              <button
-                className="btn-secondary"
-                style={{ padding: '4px 10px' }}
-                onClick={() => setManualReviewMode(false)}
-              >
-                Exit Review
-              </button>
-            </div>
+              {manualReviewMode && (
+                <div className="map-banner">
+                  <span>
+                    <strong>Manual Review Active:</strong> Drag a box to annotate a
+                    building/structure, or click any blue path / red polygon to Accept or Reject.
+                  </span>
+                  <button
+                    className="btn-secondary"
+                    style={{ padding: '4px 10px' }}
+                    onClick={() => setManualReviewMode(false)}
+                  >
+                    Exit Review
+                  </button>
+                </div>
+              )}
+
+              <div className="map-legend">
+                <span className="legend-item">
+                  <span className="swatch" style={{ background: '#2563eb' }} /> Detected Roads / Paths
+                </span>
+                <span className="legend-item">
+                  <span className="swatch" style={{ background: '#dc2626' }} /> Detected Buildings / Structures
+                </span>
+                <span className="legend-item">
+                  <span className="swatch" style={{ background: '#16a34a' }} /> Accepted
+                </span>
+              </div>
+            </>
           )}
 
           {layerErrors.length > 0 && (
@@ -241,21 +317,9 @@ export default function App() {
               <strong>Data Warning:</strong> {layerErrors.join(' | ')}
             </div>
           )}
-
-          <div className="map-legend">
-            <span className="legend-item">
-              <span className="swatch" style={{ background: '#2563eb' }} /> Detected Roads / Paths
-            </span>
-            <span className="legend-item">
-              <span className="swatch" style={{ background: '#dc2626' }} /> Detected Buildings / Structures
-            </span>
-            <span className="legend-item">
-              <span className="swatch" style={{ background: '#16a34a' }} /> Accepted
-            </span>
-          </div>
         </div>
 
-        {/* Right: Video & Detection Inspector */}
+        {/* Right: Live Detailings & Detection Inspector */}
         <aside className="side-panel">
           <div className="panel-section">
             <div className="section-title">Video &amp; Live Drone Input</div>
@@ -273,8 +337,89 @@ export default function App() {
             </div>
           </div>
 
+          {/* Real-Time Municipal Live Detailings */}
+          {viewMode === 'video' && hasVideo && (
+            <div className="panel-section" style={{ borderColor: '#3b82f6', background: '#eff6ff' }}>
+              <div className="section-title" style={{ color: '#1d4ed8' }}>
+                <span>Live Municipal Detailings</span>
+                <span>
+                  {liveTime.toFixed(1)}s / {liveDuration.toFixed(1)}s
+                </span>
+              </div>
+
+              <div className="metrics-grid" style={{ marginBottom: 10 }}>
+                <div className="metric-card">
+                  <div className="metric-label">Buildings (Max Floors)</div>
+                  <div className="metric-value" style={{ color: '#dc2626', fontSize: 15 }}>
+                    {liveSample?.municipal_summary?.building_count ?? liveSample?.buildings?.length ?? 0}{' '}
+                    {(liveSample?.municipal_summary?.max_floors ?? 0) > 0 &&
+                      `(~${liveSample.municipal_summary.max_floors}F)`}
+                  </div>
+                </div>
+                <div className="metric-card">
+                  <div className="metric-label">Road &amp; Type</div>
+                  <div className="metric-value" style={{ color: '#2563eb', fontSize: 13 }}>
+                    {liveSample?.municipal_summary?.road_type || 'Scanning...'}
+                  </div>
+                </div>
+                <div className="metric-card">
+                  <div className="metric-label">Road Damage</div>
+                  <div className="metric-value" style={{ fontSize: 12 }}>
+                    {liveSample?.municipal_summary?.road_damage || 'N/A'}
+                  </div>
+                </div>
+                <div className="metric-card">
+                  <div className="metric-label">Electrical Wires</div>
+                  <div className="metric-value" style={{ fontSize: 13, color: '#b45309' }}>
+                    {liveSample?.municipal_summary?.electrical_wires_available
+                      ? `Available (${liveSample.municipal_summary.electrical_wire_count})`
+                      : 'None Detected'}
+                  </div>
+                </div>
+                <div className="metric-card">
+                  <div className="metric-label">Vegetation</div>
+                  <div className="metric-value" style={{ fontSize: 13, color: '#15803d' }}>
+                    {liveSample?.municipal_summary?.vegetation_available
+                      ? `Available (${liveSample.municipal_summary.vegetation_pct}%)`
+                      : `Minimal (${liveSample?.municipal_summary?.vegetation_pct ?? 0}%)`}
+                  </div>
+                </div>
+                <div className="metric-card">
+                  <div className="metric-label">Lake / River / Water</div>
+                  <div className="metric-value" style={{ fontSize: 13, color: '#0284c7' }}>
+                    {liveSample?.municipal_summary?.water_body_available
+                      ? `Available (${liveSample.municipal_summary.water_body_pct}%)`
+                      : 'None Detected'}
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
+                Frame #{liveSample?.frame_idx ?? 0} Detected Structures
+              </div>
+              <div className="review-log-list" style={{ maxHeight: 120 }}>
+                {(liveSample?.buildings || []).map((b) => (
+                  <div key={b.id} className="review-log-item">
+                    <div>
+                      <strong style={{ color: '#dc2626' }}>{b.id}</strong> — {b.type}
+                      <div style={{ fontSize: 10, color: '#475569' }}>
+                        {Math.round(b.w)}×{Math.round(b.h)} px
+                      </div>
+                    </div>
+                    <span className="decision-pill decision-accept">
+                      {(b.confidence * 100).toFixed(0)}%
+                    </span>
+                  </div>
+                ))}
+                {!liveSample?.buildings?.length && (
+                  <div style={{ fontSize: 12, color: '#64748b' }}>No structures in this frame.</div>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="panel-section">
-            <div className="section-title">Scene &amp; Detection Summary</div>
+            <div className="section-title">Scene &amp; Panorama Summary</div>
             <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
               {meta?.name || 'No Video Analyzed Yet'}
             </div>
@@ -285,30 +430,18 @@ export default function App() {
 
             <div className="metrics-grid">
               <div className="metric-card">
-                <div className="metric-label">Detected Buildings</div>
+                <div className="metric-label">Panorama Buildings</div>
                 <div className="metric-value">{detectionStats.activeBuildings}</div>
               </div>
               <div className="metric-card">
-                <div className="metric-label">Detected Roads / Paths</div>
+                <div className="metric-label">Panorama Roads / Paths</div>
                 <div className="metric-value">{detectionStats.activeRoads}</div>
-              </div>
-              <div className="metric-card">
-                <div className="metric-label">Accepted</div>
-                <div className="metric-value" style={{ color: '#15803d' }}>
-                  {detectionStats.accepted}
-                </div>
-              </div>
-              <div className="metric-card">
-                <div className="metric-label">Rejected</div>
-                <div className="metric-value" style={{ color: '#dc2626' }}>
-                  {detectionStats.rejected}
-                </div>
               </div>
             </div>
           </div>
 
           <div className="panel-section">
-            <div className="section-title">Detection Layers &amp; Review</div>
+            <div className="section-title">Overlay Toggles &amp; Review</div>
             <div className="toggle-grid">
               <button
                 className={`toggle-btn ${showRoads ? 'active' : ''}`}
@@ -322,42 +455,37 @@ export default function App() {
               >
                 <Building2 size={14} /> Show Buildings
               </button>
-              <button
-                className={`toggle-btn ${manualReviewMode ? 'review-active' : ''}`}
-                style={{ gridColumn: '1 / -1' }}
-                onClick={() => setManualReviewMode((v) => !v)}
-              >
-                <PenTool size={14} /> Start Manual Review (Annotate / Verify)
-              </button>
+              {viewMode === 'panorama' && (
+                <button
+                  className={`toggle-btn ${manualReviewMode ? 'review-active' : ''}`}
+                  style={{ gridColumn: '1 / -1' }}
+                  onClick={() => setManualReviewMode((v) => !v)}
+                >
+                  <PenTool size={14} /> Start Manual Review (Annotate / Verify)
+                </button>
+              )}
             </div>
           </div>
 
           <div className="panel-section">
-            <div className="section-title">Export Detections</div>
-            <button className="btn-secondary" style={{ width: '100%' }} onClick={handleExportGeoJSON}>
+            <div className="section-title">Export &amp; SQLite Review Log ({reviewLogs.length})</div>
+            <button
+              className="btn-secondary"
+              style={{ width: '100%', marginBottom: 8 }}
+              onClick={handleExportGeoJSON}
+            >
               <FileDown size={14} /> Export Reviewed GeoJSON
             </button>
-          </div>
-
-          <div className="panel-section">
-            <div className="section-title">
-              <span>Manual Review Log (SQLite)</span>
-              <span>{reviewLogs.length}</span>
-            </div>
-            <div className="review-log-list">
+            <div className="review-log-list" style={{ maxHeight: 110 }}>
               {reviewLogs.length === 0 ? (
                 <div style={{ fontSize: 12, color: '#64748b' }}>
-                  No decisions logged yet. Use &ldquo;Start Manual Review&rdquo; to verify or
-                  annotate structures.
+                  Switch to &ldquo;Stitched Panorama&rdquo; to manually annotate or Accept/Reject.
                 </div>
               ) : (
                 reviewLogs.map((log) => (
                   <div key={log.id} className="review-log-item">
                     <div>
                       <strong>{log.feature_id}</strong> ({log.feature_type})
-                      <div style={{ fontSize: 10, color: '#64748b' }}>
-                        {new Date(log.created_at).toLocaleString()}
-                      </div>
                     </div>
                     <span
                       className={`decision-pill ${

@@ -1,5 +1,6 @@
 {
   "name": "local_20261128142141.mp4",
+  "video_file": "local_20261128142141.mp4",
   "image_file": "ward_orthomosaic.png",
   "crs": "pixel",
   "width": 1824,
@@ -17,5 +18,19 @@
   "stitch_method": "OpenCV Panorama Stitch",
   "image_count": 24,
   "buildings_detected": 2,
-  "roads_detected": 19
+  "roads_detected": 1,
+  "municipal_summary": {
+    "building_count": 2,
+    "max_floors": 2,
+    "road_available": true,
+    "road_type": "Asphalt / Paved Road",
+    "road_damage": "Surface Damage / Potholes (59 spots)",
+    "electrical_wires_available": true,
+    "electrical_wire_count": 12,
+    "vegetation_available": false,
+    "vegetation_pct": 2.4,
+    "water_body_available": false,
+    "water_body_pct": 1.9
+  },
+  "timeline_samples": 33
 }

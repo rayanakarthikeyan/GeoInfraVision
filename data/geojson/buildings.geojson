@@ -4,11 +4,11 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "STR-001",
-        "structure_type": "structure",
+        "id": "BLD-01",
+        "structure_type": "~2-Floor Building",
+        "floors": 2,
         "confidence": 0.79,
-        "area_px": 38873,
-        "source": "cv_contour_detector",
+        "source": "cv_municipal_detector",
         "review_status": "pending"
       },
       "geometry": {
@@ -42,11 +42,11 @@
     {
       "type": "Feature",
       "properties": {
-        "id": "STR-002",
-        "structure_type": "structure",
-        "confidence": 0.76,
-        "area_px": 23194,
-        "source": "cv_contour_detector",
+        "id": "BLD-02",
+        "structure_type": "Single-Story Structure",
+        "floors": 1,
+        "confidence": 0.77,
+        "source": "cv_municipal_detector",
         "review_status": "pending"
       },
       "geometry": {

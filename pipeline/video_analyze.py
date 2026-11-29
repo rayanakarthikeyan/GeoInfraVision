@@ -1,12 +1,12 @@
 """
-GeoHex (GeoInfraVision) — Local Video Panorama Stitcher & Computer Vision Detector
-1. Reads extracted keyframes from data/drone_images/.
-2. Stitches overlapping keyframes into a wide scene panorama using OpenCV Stitcher
-   (falls back to a sharp best-frame / multi-frame composite if parallax is too large).
-3. Runs local OpenCV architectural contour + line detection to extract:
-   - Buildings / Structures (Polygons) -> data/geojson/buildings.geojson
-   - Roads / Paths / Edges (LineStrings) -> data/geojson/roads.geojson
-4. Saves pixel-coordinate GeoJSON (for Leaflet L.CRS.Simple) and metadata.json.
+GeoHex (GeoInfraVision) — Local Municipal Video & Live Frame CV Analyzer
+Analyzes drone/survey videos and live drone frames for municipal teams:
+1. Buildings & Estimated Floors (architectural contours + horizontal window/slab band counting)
+2. Roads & Road Type (ground-band HSV/texture segmentation -> Paved/Asphalt, Concrete, Unpaved/Dirt; NO electrical wires!)
+3. Road Damages (pothole/crack edge & dark-patch density inside detected road regions)
+4. Electrical Wires (thin overhead Hough lines in upper/mid frame)
+5. Vegetation (HSV green canopy coverage %)
+6. Lake / River / Water Bodies (HSV blue/cyan water coverage %)
 """
 
 import argparse
@@ -24,73 +24,46 @@ ORTHO_DIR = os.path.join(BASE_DIR, "data", "orthomosaics")
 GEOJSON_DIR = os.path.join(BASE_DIR, "data", "geojson")
 
 
-def select_sharp_frames(paths: list[str], max_count: int = 8) -> list[np.ndarray]:
-    if not paths:
-        return []
-    step = max(1, len(paths) // max_count)
-    sampled = paths[::step][:max_count]
-    imgs = []
-    for p in sampled:
-        img = cv2.imread(p)
-        if img is not None:
-            imgs.append(img)
-    return imgs
+def estimate_building_floors(gray_roi: np.ndarray, bh: int, bw: int) -> int:
+    """Estimate story count from horizontal balcony/window/slab bands inside a building ROI."""
+    if bh < 40 or bw < 30:
+        return 1
+    # Horizontal Sobel / Scharr gradient highlights floor slabs & window ledges
+    gy = cv2.Sobel(gray_roi, cv2.CV_32F, 0, 1, ksize=3)
+    row_energy = np.mean(np.abs(gy), axis=1)
+    if np.max(row_energy) < 5:
+        return max(1, min(6, round(bh / 75)))
+    thresh = np.mean(row_energy) + 0.65 * np.std(row_energy)
+    # Count distinct horizontal structural peaks separated by at least 18% of height or 22px
+    min_sep = max(20, int(bh * 0.14))
+    peaks = 0
+    last_y = -min_sep
+    for y in range(len(row_energy)):
+        if row_energy[y] > thresh and (y - last_y) >= min_sep:
+            peaks += 1
+            last_y = y
+    # Convert slab/ledge transitions to approximate floor count (clamped 1..8)
+    floors = max(1, min(8, peaks // 2 if peaks >= 4 else max(1, round(bh / 85))))
+    return int(floors)
 
 
-def stitch_or_composite(images: list[np.ndarray]) -> tuple[np.ndarray, str]:
-    if len(images) == 1:
-        return images[0], "Single Keyframe"
-
-    # Attempt OpenCV Panorama stitching on up to 6 evenly spaced frames
-    try:
-        stitch_imgs = images[:6]
-        stitcher = cv2.Stitcher_create(cv2.Stitcher_PANORAMA)
-        status, pano = stitcher.stitch(stitch_imgs)
-        if status == cv2.Stitcher_OK and pano is not None and pano.shape[1] >= images[0].shape[1]:
-            # Crop black borders gently
-            gray = cv2.cvtColor(pano, cv2.COLOR_BGR2GRAY)
-            _, thresh = cv2.threshold(gray, 5, 255, cv2.THRESH_BINARY)
-            coords = cv2.findNonZero(thresh)
-            if coords is not None:
-                x, y, w, h = cv2.boundingRect(coords)
-                if w > 200 and h > 150:
-                    pano = pano[y : y + h, x : x + w]
-            return pano, "OpenCV Panorama Stitch"
-    except Exception:
-        pass
-
-    # Fallback: 2x2 sharp keyframe mosaic composite so the user sees multiple angles
-    picks = images[:4]
-    while len(picks) < 4:
-        picks.append(picks[-1])
-    h, w = picks[0].shape[:2]
-    tw, th = min(w, 800), min(h, 450)
-    resized = [cv2.resize(im, (tw, th)) for im in picks]
-    top = np.hstack([resized[0], resized[1]])
-    bot = np.hstack([resized[2], resized[3]])
-    return np.vstack([top, bot]), "2x2 Keyframe Composite"
-
-
-def detect_structures_and_roads(img: np.ndarray) -> tuple[list[dict], list[dict]]:
+def analyze_single_frame(img: np.ndarray) -> dict:
+    """Runs full municipal CV analysis on a single BGR image/frame."""
     h, w = img.shape[:2]
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+    edges = cv2.Canny(blurred, 45, 140)
 
-    # Ignore top 22% sky band for building/ground detection
-    sky_cutoff = int(h * 0.22)
+    sky_cutoff = int(h * 0.18)
 
-    # 1. Building / Structure Polygon Detection via multi-scale edges + convex hull
-    edges = cv2.Canny(blurred, 45, 135)
+    # --- 1. BUILDINGS & ESTIMATED FLOORS ---
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
     closed = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel, iterations=2)
-
     contours, _ = cv2.findContours(closed, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-    min_area = (w * h) * 0.006
-    max_area = (w * h) * 0.25
 
-    buildings = []
-    seen_boxes = []
-    b_idx = 0
+    min_area = (w * h) * 0.008
+    max_area = (w * h) * 0.28
     scored_contours = []
     for cnt in contours:
         hull = cv2.convexHull(cnt)
@@ -98,13 +71,19 @@ def detect_structures_and_roads(img: np.ndarray) -> tuple[list[dict], list[dict]
         if min_area <= area <= max_area:
             scored_contours.append((area, hull))
 
+    buildings = []
+    seen_boxes = []
+    b_idx = 0
     for area, hull in sorted(scored_contours, key=lambda x: x[0], reverse=True):
         x, y, bw, bh = cv2.boundingRect(hull)
-        # Skip sky band or giant frame-border contours
-        if y + bh * 0.5 < sky_cutoff or bw > w * 0.65 or bh < 35 or bw < 35:
+        if y + bh * 0.5 < sky_cutoff or bw > w * 0.65 or bh < 45 or bw < 40:
+            continue
+        # Exclude mostly-sky or mostly-green vegetation blobs
+        roi_hsv = hsv[y : y + bh, x : x + bw]
+        green_ratio = np.mean((roi_hsv[:, :, 0] >= 35) & (roi_hsv[:, :, 0] <= 85) & (roi_hsv[:, :, 1] > 40))
+        if green_ratio > 0.45:
             continue
 
-        # Deduplicate overlapping boxes (IoU > 0.4)
         duplicate = False
         for sx, sy, sw, sh in seen_boxes:
             ix1, iy1 = max(x, sx), max(y, sy)
@@ -119,80 +98,240 @@ def detect_structures_and_roads(img: np.ndarray) -> tuple[list[dict], list[dict]
             continue
         seen_boxes.append((x, y, bw, bh))
 
-        # Approximate polygon from convex hull
         peri = cv2.arcLength(hull, True)
         approx = cv2.approxPolyDP(hull, 0.03 * peri, True)
         if len(approx) < 4:
             continue
 
-        # Convert image (x, y) to Leaflet CRS.Simple [lng=x, lat=h-y]
-        ring = [[float(pt[0][0]), float(h - pt[0][1])] for pt in approx]
-        ring.append(ring[0])
-
+        floors = estimate_building_floors(gray[y : y + bh, x : x + bw], bh, bw)
         b_idx += 1
-        conf = round(min(0.96, 0.72 + (area / max_area) * 0.6), 2)
+        conf = round(min(0.95, 0.74 + (area / max_area) * 0.45), 2)
         buildings.append({
-            "type": "Feature",
-            "properties": {
-                "id": f"STR-{b_idx:03d}",
-                "structure_type": "building_facade" if bh > bw * 0.9 else "structure",
-                "confidence": conf,
-                "area_px": int(area),
-                "source": "cv_contour_detector",
-                "review_status": "pending",
-            },
-            "geometry": {"type": "Polygon", "coordinates": [ring]},
+            "id": f"BLD-{b_idx:02d}",
+            "x": round(float(x), 1),
+            "y": round(float(y), 1),
+            "w": round(float(bw), 1),
+            "h": round(float(bh), 1),
+            "floors": floors,
+            "confidence": conf,
+            "type": f"~{floors}-Floor Building" if floors > 1 else "Single-Story Structure",
+            "polygon": [[float(pt[0][0]), float(pt[0][1])] for pt in approx],
         })
-        if b_idx >= 25:
+        if b_idx >= 15:
             break
 
-    # 2. Road / Path / Structural Line Detection via Probabilistic Hough Transform
-    # Focus on lower 55% of frame (ground, roads, walls)
-    ground_mask = np.zeros_like(edges)
-    ground_y = int(h * 0.45)
-    ground_mask[ground_y:, :] = edges[ground_y:, :]
+    # --- 2. VEGETATION DETECTION (HSV Green & Olive Canopy) ---
+    veg_mask = (hsv[:, :, 0] >= 26) & (hsv[:, :, 0] <= 86) & (hsv[:, :, 1] >= 25) & (hsv[:, :, 2] >= 22)
+    veg_pct = round(float(np.mean(veg_mask) * 100.0), 1)
+    vegetation_available = veg_pct >= 2.5
 
-    lines = cv2.HoughLinesP(
-        ground_mask,
+    # --- 3. LAKE / RIVER / WATER BODY DETECTION (High-saturation cyan/blue water, low texture) ---
+    lower_hsv = hsv[int(h * 0.35) :, :, :]
+    water_mask = (
+        (lower_hsv[:, :, 0] >= 92)
+        & (lower_hsv[:, :, 0] <= 122)
+        & (lower_hsv[:, :, 1] >= 85)
+        & (lower_hsv[:, :, 2] >= 35)
+        & (lower_hsv[:, :, 2] <= 200)
+    )
+    water_pct = round(float(np.mean(water_mask) * 100.0), 1)
+    water_available = water_pct >= 3.0
+
+    # --- 4. ELECTRICAL WIRES DETECTION (Thin overhead lines in upper/mid frame) ---
+    wire_roi = np.zeros_like(edges)
+    wire_y1, wire_y2 = int(h * 0.15), int(h * 0.80)
+    wire_roi[wire_y1:wire_y2, :] = edges[wire_y1:wire_y2, :]
+    wire_lines = cv2.HoughLinesP(
+        wire_roi,
         rho=1,
         theta=np.pi / 180,
-        threshold=65,
-        minLineLength=max(60, int(w * 0.08)),
+        threshold=45,
+        minLineLength=max(70, int(w * 0.06)),
         maxLineGap=25,
     )
+    wires = []
+    if wire_lines is not None:
+        for seg in np.reshape(wire_lines, (-1, 4)):
+            x1, y1, x2, y2 = int(seg[0]), int(seg[1]), int(seg[2]), int(seg[3])
+            dx, dy = abs(x2 - x1), abs(y2 - y1)
+            # Overhead wires are predominantly horizontal/diagonal across frame
+            if dx > dy * 1.3 and dx > 70:
+                wires.append({"x1": x1, "y1": y1, "x2": x2, "y2": y2})
+            if len(wires) >= 12:
+                break
+
+    # --- 5. ROADS, ROAD TYPE & ROAD DAMAGE (Ground band only: bottom 42% of frame) ---
+    ground_y = int(h * 0.58)
+    g_hsv = hsv[ground_y:, :, :]
+    g_gray = gray[ground_y:, :]
+    g_edges = edges[ground_y:, :]
+
+    # Unpaved / Dirt road mask (warm brown/ochre hue, moderate saturation)
+    unpaved_mask = (
+        (g_hsv[:, :, 0] >= 8) & (g_hsv[:, :, 0] <= 28)
+        & (g_hsv[:, :, 1] >= 35) & (g_hsv[:, :, 1] <= 170)
+        & (g_hsv[:, :, 2] >= 55) & (g_hsv[:, :, 2] <= 215)
+    )
+    # Paved / Asphalt / Concrete road mask (low saturation grey surface)
+    paved_mask = (
+        (g_hsv[:, :, 1] < 35)
+        & (g_hsv[:, :, 2] >= 40) & (g_hsv[:, :, 2] <= 195)
+    )
+
+    unpaved_pct = float(np.mean(unpaved_mask) * 100.0)
+    paved_pct = float(np.mean(paved_mask) * 100.0)
 
     roads = []
-    r_idx = 0
-    if lines is not None:
-        for seg in np.reshape(lines, (-1, 4))[:20]:
-            x1, y1, x2, y2 = int(seg[0]), int(seg[1]), int(seg[2]), int(seg[3])
-            # Keep mostly horizontal/diagonal ground paths & road edges
-            dx, dy = abs(x2 - x1), abs(y2 - y1)
-            if dx < 20 and dy > 0:
+    road_type = "None Detected"
+    road_damage_count = 0
+    road_damage_status = "N/A"
+
+    # Build road polygon/corridor if significant ground road surface exists
+    active_mask = None
+    if unpaved_pct >= 8.0 or paved_pct >= 12.0:
+        if unpaved_pct > paved_pct * 0.85:
+            road_type = "Unpaved / Dirt Road"
+            active_mask = (unpaved_mask.astype(np.uint8) * 255)
+        else:
+            mean_v = float(np.mean(g_hsv[:, :, 2][paved_mask])) if np.any(paved_mask) else 100.0
+            road_type = "Concrete / CC Road" if mean_v > 125 else "Asphalt / Paved Road"
+            active_mask = (paved_mask.astype(np.uint8) * 255)
+
+        r_contours, _ = cv2.findContours(active_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for rc in sorted(r_contours, key=cv2.contourArea, reverse=True)[:3]:
+            rc_area = cv2.contourArea(rc)
+            if rc_area < (w * (h - ground_y)) * 0.04:
                 continue
-            r_idx += 1
-            length_px = float(np.hypot(x2 - x1, y2 - y1))
+            rx, ry, rw, rh = cv2.boundingRect(rc)
+            # Represent road centerline across detected ground corridor
+            cy = ground_y + ry + rh // 2
             roads.append({
-                "type": "Feature",
-                "properties": {
-                    "id": f"PATH-{r_idx:03d}",
-                    "name": f"Detected Path/Edge {r_idx}",
-                    "surface": "detected_segment",
-                    "length_px": round(length_px, 1),
-                    "confidence": round(min(0.95, 0.70 + length_px / max(w, 1) * 0.5), 2),
-                    "source": "cv_hough_detector",
-                    "review_status": "pending",
-                },
-                "geometry": {
-                    "type": "LineString",
-                    "coordinates": [[float(x1), float(h - y1)], [float(x2), float(h - y2)]],
-                },
+                "id": f"RD-{len(roads)+1:02d}",
+                "x1": int(rx),
+                "y1": int(cy),
+                "x2": int(rx + rw),
+                "y2": int(cy),
+                "road_type": road_type,
+                "length_px": round(float(rw), 1),
+                "confidence": round(min(0.94, 0.72 + rc_area / max(w * (h - ground_y), 1) * 0.4), 2),
             })
 
-    return buildings, roads
+        # Road Damage (potholes / cracks): high edge density + dark pits inside road mask
+        if roads:
+            road_region_edges = g_edges[active_mask > 0]
+            edge_density = float(np.mean(road_region_edges > 0) * 100.0) if road_region_edges.size else 0.0
+            dark_pits = (g_gray < 65) & (active_mask > 0)
+            pit_contours, _ = cv2.findContours(dark_pits.astype(np.uint8) * 255, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            road_damage_count = sum(1 for pc in pit_contours if 40 < cv2.contourArea(pc) < 3500)
+            if edge_density > 11.0 or road_damage_count >= 2:
+                road_damage_status = f"Surface Damage / Potholes ({max(1, road_damage_count)} spots)"
+            else:
+                road_damage_status = "Good / Intact Surface"
+
+    return {
+        "buildings": buildings,
+        "roads": roads,
+        "wires": wires,
+        "municipal_summary": {
+            "building_count": len(buildings),
+            "max_floors": max((b["floors"] for b in buildings), default=0),
+            "road_available": len(roads) > 0,
+            "road_type": road_type,
+            "road_damage": road_damage_status,
+            "electrical_wires_available": len(wires) > 0,
+            "electrical_wire_count": len(wires),
+            "vegetation_available": vegetation_available,
+            "vegetation_pct": veg_pct,
+            "water_body_available": water_available,
+            "water_body_pct": water_pct,
+        },
+    }
 
 
-def analyze_images(source_name: str = "Uploaded Video") -> dict:
+def select_sharp_frames(paths: list[str], max_count: int = 8) -> list[np.ndarray]:
+    if not paths:
+        return []
+    step = max(1, len(paths) // max_count)
+    imgs = []
+    for p in paths[::step][:max_count]:
+        img = cv2.imread(p)
+        if img is not None:
+            imgs.append(img)
+    return imgs
+
+
+def stitch_or_composite(images: list[np.ndarray]) -> tuple[np.ndarray, str]:
+    if len(images) == 1:
+        return images[0], "Single Keyframe"
+    try:
+        stitcher = cv2.Stitcher_create(cv2.Stitcher_PANORAMA)
+        status, pano = stitcher.stitch(images[:6])
+        if status == cv2.Stitcher_OK and pano is not None and pano.shape[1] >= images[0].shape[1]:
+            gray = cv2.cvtColor(pano, cv2.COLOR_BGR2GRAY)
+            _, thresh = cv2.threshold(gray, 5, 255, cv2.THRESH_BINARY)
+            coords = cv2.findNonZero(thresh)
+            if coords is not None:
+                x, y, w, h = cv2.boundingRect(coords)
+                if w > 200 and h > 150:
+                    pano = pano[y : y + h, x : x + w]
+            return pano, "OpenCV Panorama Stitch"
+    except Exception:
+        pass
+
+    picks = images[:4]
+    while len(picks) < 4:
+        picks.append(picks[-1])
+    h, w = picks[0].shape[:2]
+    tw, th = min(w, 800), min(h, 450)
+    resized = [cv2.resize(im, (tw, th)) for im in picks]
+    return np.vstack([np.hstack([resized[0], resized[1]]), np.hstack([resized[2], resized[3]])]), "2x2 Keyframe Composite"
+
+
+def build_video_timeline(video_path: str, interval_sec: float = 0.5) -> dict:
+    cap = cv2.VideoCapture(video_path)
+    if not cap.isOpened():
+        return {"duration_sec": 0, "width": 0, "height": 0, "samples": []}
+
+    native_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    vw = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+    vh = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    step = max(1, int(round(native_fps * interval_sec)))
+
+    samples = []
+    idx = 0
+    consecutive_failures = 0
+    while total_frames == 0 or idx < total_frames:
+        ret, frame = cap.read()
+        if not ret or frame is None:
+            consecutive_failures += 1
+            idx += 1
+            if consecutive_failures >= 60:
+                break
+            continue
+        consecutive_failures = 0
+        if idx % step == 0:
+            t_sec = round(idx / native_fps, 2)
+            analysis = analyze_single_frame(frame)
+            samples.append({
+                "time_sec": t_sec,
+                "frame_idx": idx,
+                **analysis,
+            })
+        idx += 1
+    cap.release()
+    duration_sec = round(total_frames / native_fps, 2) if total_frames > 0 else (samples[-1]["time_sec"] if samples else 0)
+    return {
+        "duration_sec": duration_sec,
+        "fps": round(native_fps, 2),
+        "total_frames": total_frames,
+        "width": vw,
+        "height": vh,
+        "samples": samples,
+    }
+
+
+def analyze_images(source_name: str = "Uploaded Video", video_path: str | None = None) -> dict:
     os.makedirs(ORTHO_DIR, exist_ok=True)
     os.makedirs(GEOJSON_DIR, exist_ok=True)
 
@@ -214,16 +353,62 @@ def analyze_images(source_name: str = "Uploaded Video") -> dict:
     out_img_path = os.path.join(ORTHO_DIR, "ward_orthomosaic.png")
     cv2.imwrite(out_img_path, canvas_img)
 
-    buildings, roads = detect_structures_and_roads(canvas_img)
+    pano_analysis = analyze_single_frame(canvas_img)
+
+    # Convert to GeoJSON for Leaflet CRS.Simple panorama view
+    b_features = [
+        {
+            "type": "Feature",
+            "properties": {
+                "id": b["id"],
+                "structure_type": b["type"],
+                "floors": b["floors"],
+                "confidence": b["confidence"],
+                "source": "cv_municipal_detector",
+                "review_status": "pending",
+            },
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[[p[0], h - p[1]] for p in b["polygon"]] + [[b["polygon"][0][0], h - b["polygon"][0][1]]]],
+            },
+        }
+        for b in pano_analysis["buildings"]
+    ]
+    r_features = [
+        {
+            "type": "Feature",
+            "properties": {
+                "id": r["id"],
+                "name": r["road_type"],
+                "surface": r["road_type"],
+                "length_px": r["length_px"],
+                "confidence": r["confidence"],
+                "source": "cv_municipal_detector",
+                "review_status": "pending",
+            },
+            "geometry": {
+                "type": "LineString",
+                "coordinates": [[r["x1"], h - r["y1"]], [r["x2"], h - r["y2"]]],
+            },
+        }
+        for r in pano_analysis["roads"]
+    ]
 
     with open(os.path.join(GEOJSON_DIR, "buildings.geojson"), "w", encoding="utf-8") as f:
-        json.dump({"type": "FeatureCollection", "features": buildings}, f, indent=2)
+        json.dump({"type": "FeatureCollection", "features": b_features}, f, indent=2)
 
     with open(os.path.join(GEOJSON_DIR, "roads.geojson"), "w", encoding="utf-8") as f:
-        json.dump({"type": "FeatureCollection", "features": roads}, f, indent=2)
+        json.dump({"type": "FeatureCollection", "features": r_features}, f, indent=2)
+
+    timeline_data = {"duration_sec": 0, "width": 0, "height": 0, "samples": []}
+    if video_path and os.path.exists(video_path):
+        timeline_data = build_video_timeline(video_path, interval_sec=0.5)
+    with open(os.path.join(GEOJSON_DIR, "video_timeline.json"), "w", encoding="utf-8") as f:
+        json.dump(timeline_data, f)
 
     meta = {
         "name": source_name,
+        "video_file": os.path.basename(video_path) if video_path and os.path.exists(video_path) else None,
         "image_file": "ward_orthomosaic.png",
         "crs": "pixel",
         "width": w,
@@ -231,8 +416,10 @@ def analyze_images(source_name: str = "Uploaded Video") -> dict:
         "bounds": [[0, 0], [h, w]],
         "stitch_method": stitch_method,
         "image_count": len(paths),
-        "buildings_detected": len(buildings),
-        "roads_detected": len(roads),
+        "buildings_detected": len(b_features),
+        "roads_detected": len(r_features),
+        "municipal_summary": pano_analysis["municipal_summary"],
+        "timeline_samples": len(timeline_data.get("samples", [])),
     }
     with open(os.path.join(ORTHO_DIR, "metadata.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
@@ -241,11 +428,22 @@ def analyze_images(source_name: str = "Uploaded Video") -> dict:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="GeoHex Video Stitch & CV Detector")
+    parser = argparse.ArgumentParser(description="GeoHex Municipal Video & Live Frame Analyzer")
     parser.add_argument("--source", default="Survey Video")
+    parser.add_argument("--video", default=None, help="Source video path for timeline analysis")
+    parser.add_argument("--frame", default=None, help="Analyze a single live image frame and print JSON")
     args = parser.parse_args()
 
-    res = analyze_images(source_name=args.source)
+    if args.frame:
+        img = cv2.imread(args.frame)
+        if img is None:
+            print(json.dumps({"ok": False, "error": "Could not read live frame"}))
+            sys.exit(1)
+        res = analyze_single_frame(img)
+        print(json.dumps({"ok": True, "width": img.shape[1], "height": img.shape[0], **res}))
+        sys.exit(0)
+
+    res = analyze_images(source_name=args.source, video_path=args.video)
     print(json.dumps(res))
     sys.exit(0 if res.get("ok") else 1)
 

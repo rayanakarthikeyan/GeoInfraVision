@@ -117,6 +117,38 @@ export default function PipelineModal({ token, orthomosaic, initialTab = 'video'
     return () => clearInterval(id);
   });
 
+  // Real-time live drone CV analysis every 1.5s while connected
+  const [liveAnalysis, setLiveAnalysis] = useState(null);
+  useEffect(() => {
+    if (!connected || droneMode === 'rtsp_url') return;
+    const id = setInterval(async () => {
+      let dataUrl = null;
+      if (droneMode === 'local_sim' && simCanvasRef.current) {
+        dataUrl = simCanvasRef.current.toDataURL('image/jpeg', 0.8);
+      } else if (droneMode === 'usb_capture' && videoElRef.current && videoElRef.current.videoWidth > 0) {
+        const v = videoElRef.current;
+        const c = document.createElement('canvas');
+        c.width = 640;
+        c.height = 360;
+        c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+        dataUrl = c.toDataURL('image/jpeg', 0.8);
+      }
+      if (!dataUrl) return;
+      try {
+        const res = await fetch('/api/drone/analyze-frame', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ imageDataUrl: dataUrl }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.ok) setLiveAnalysis(data);
+        }
+      } catch {}
+    }, 1500);
+    return () => clearInterval(id);
+  }, [connected, droneMode, token]);
+
   async function handleVideoUpload(e) {
     e.preventDefault();
     if (!selectedFile) return;
@@ -467,6 +499,18 @@ export default function PipelineModal({ token, orthomosaic, initialTab = 'video'
                 </>
               )}
             </div>
+
+            {connected && liveAnalysis?.municipal_summary && (
+              <div className="panel-section" style={{ marginTop: 10, fontSize: 12 }}>
+                <strong>Live Drone Detections:</strong>{' '}
+                {liveAnalysis.municipal_summary.building_count} Buildings (Max{' '}
+                {liveAnalysis.municipal_summary.max_floors}F) | Road:{' '}
+                {liveAnalysis.municipal_summary.road_type} | Wires:{' '}
+                {liveAnalysis.municipal_summary.electrical_wires_available ? 'Yes' : 'No'} | Veg:{' '}
+                {liveAnalysis.municipal_summary.vegetation_pct}% | Water:{' '}
+                {liveAnalysis.municipal_summary.water_body_available ? 'Yes' : 'No'}
+              </div>
+            )}
           </div>
         )}
 
