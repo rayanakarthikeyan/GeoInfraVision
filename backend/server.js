@@ -470,10 +470,91 @@ app.post('/api/drone/analyze-frame', requireAuth, (req, res) => {
   });
 });
 
-// Serve built React frontend in production/offline mode
+// Scan connected USB / B-to-C Drone Storage (e.g., IZI Drone DCIM folder on D:-Z:)
+app.get('/api/drone/scan-usb', requireAuth, (_req, res) => {
+  const drives = [];
+  const files = [];
+  const letters = 'DEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+  for (const letter of letters) {
+    const root = `${letter}:\\`;
+    if (!fs.existsSync(root)) continue;
+    drives.push(root);
+    const candidates = [
+      path.join(root, 'DCIM'),
+      path.join(root, 'DCIM', '100MEDIA'),
+      path.join(root, 'DCIM', '100IZI'),
+      root,
+    ];
+    for (const dir of candidates) {
+      if (!fs.existsSync(dir)) continue;
+      try {
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        for (const ent of entries) {
+          if (ent.isFile() && /\.(mp4|mov|avi|jpg|jpeg)$/i.test(ent.name)) {
+            const full = path.join(dir, ent.name);
+            const stat = fs.statSync(full);
+            files.push({
+              name: ent.name,
+              path: full,
+              drive: root,
+              type: /\.(mp4|mov|avi)$/i.test(ent.name) ? 'video' : 'image',
+              sizeMB: +(stat.size / (1024 * 1024)).toFixed(1),
+            });
+          }
+          if (files.length >= 40) break;
+        }
+      } catch {
+        // Ignore protected system folders
+      }
+      if (files.length >= 40) break;
+    }
+  }
+  res.json({ drives, files });
+});
+
+// Import and analyze a video directly from a connected USB / B-to-C IZI Drone drive
+app.post('/api/drone/import-usb', requireAuth, (req, res) => {
+  const { filePath } = req.body || {};
+  if (!filePath || !fs.existsSync(filePath)) {
+    return res.status(400).json({ error: 'Selected drone file not found on USB drive.' });
+  }
+  const safeName = path.basename(filePath).replace(/[^a-zA-Z0-9._-]/g, '_');
+  const destPath = path.join(VIDEO_DIR, `${Date.now()}_${safeName}`);
+  fs.copyFileSync(filePath, destPath);
+
+  const ingestScript = path.join(PIPELINE_DIR, 'video_ingest.py');
+  const analyzeScript = path.join(PIPELINE_DIR, 'video_analyze.py');
+  const child = spawn(PYTHON_BIN, [ingestScript, '--video', destPath, '--fps', '1.5'], { cwd: ROOT_DIR });
+  let stdout = '';
+  child.stdout.on('data', (d) => { stdout += d.toString(); });
+  child.on('close', () => {
+    const analyzer = spawn(PYTHON_BIN, [analyzeScript, '--source', path.basename(filePath), '--video', destPath], { cwd: ROOT_DIR });
+    let aOut = '';
+    analyzer.stdout.on('data', (d) => { aOut += d.toString(); });
+    analyzer.on('close', () => {
+      try {
+        const lines = aOut.trim().split('\n');
+        res.json(JSON.parse(lines[lines.length - 1]));
+      } catch {
+        res.json({ ok: true, name: path.basename(filePath) });
+      }
+    });
+  });
+});
+
+// Serve built React frontend in production/offline mode (no-cache on index.html)
 if (fs.existsSync(FRONTEND_DIST)) {
-  app.use(express.static(FRONTEND_DIST));
+  app.use(
+    express.static(FRONTEND_DIST, {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('index.html')) {
+          res.setHeader('Cache-Control', 'no-store');
+        }
+      },
+    })
+  );
   app.get('*', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.sendFile(path.join(FRONTEND_DIST, 'index.html'));
   });
 }

@@ -11,8 +11,12 @@ export default function PipelineModal({ token, orthomosaic, initialTab = 'video'
   const [uploadResult, setUploadResult] = useState(null);
   const [uploadedVideos, setUploadedVideos] = useState([]);
 
-  // Tab 2: Live Drone
+  // Tab 2: Live Drone & IZI USB B-to-C
   const [droneMode, setDroneMode] = useState('usb_capture'); // 'usb_capture' | 'rtsp_url' | 'local_sim'
+  const [videoDevices, setVideoDevices] = useState([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState('');
+  const [usbScan, setUsbScan] = useState(null);
+  const [importingUsb, setImportingUsb] = useState(false);
   const [streamUrl, setStreamUrl] = useState('http://192.168.1.10:8080/video');
   const [connected, setConnected] = useState(false);
   const [liveError, setLiveError] = useState('');
@@ -38,6 +42,20 @@ export default function PipelineModal({ token, orthomosaic, initialTab = 'video'
       .then((r) => (r.ok ? r.json() : { videos: [] }))
       .then((d) => setUploadedVideos(d.videos || []))
       .catch(() => {});
+
+    if (navigator.mediaDevices?.enumerateDevices) {
+      navigator.mediaDevices
+        .enumerateDevices()
+        .then((devs) => {
+          const cams = devs.filter((d) => d.kind === 'videoinput');
+          setVideoDevices(cams);
+          if (cams.length && !selectedDeviceId) {
+            const iziOrUsb = cams.find((c) => /izi|usb|capture|drone/i.test(c.label));
+            setSelectedDeviceId((iziOrUsb || cams[0]).deviceId);
+          }
+        })
+        .catch(() => {});
+    }
 
     return () => {
       stopMediaStream();
@@ -185,14 +203,20 @@ export default function PipelineModal({ token, orthomosaic, initialTab = 'video'
 
     if (droneMode === 'usb_capture') {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        const videoConstraints = selectedDeviceId
+          ? { deviceId: { exact: selectedDeviceId } }
+          : true;
+        const stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
         mediaStreamRef.current = stream;
         if (videoElRef.current) {
           videoElRef.current.srcObject = stream;
         }
+        // Refresh device labels now that permission is granted
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        setVideoDevices(devs.filter((d) => d.kind === 'videoinput'));
       } catch (err) {
         setLiveError(
-          `USB/Camera access unavailable (${err.message}). Try "Local Drone Telemetry & Feed (Offline Demo)" or a local stream URL.`
+          `IZI / USB Camera access unavailable (${err.message}). If your IZI drone mounted as a USB drive, click "Scan IZI USB Storage" below.`
         );
         return;
       }
@@ -207,6 +231,35 @@ export default function PipelineModal({ token, orthomosaic, initialTab = 'video'
       body: JSON.stringify({ mode: droneMode, streamUrl }),
     });
     setConnected(true);
+  }
+
+  async function handleScanUsbDrive() {
+    setLiveError('');
+    try {
+      const res = await fetch('/api/drone/scan-usb', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) setUsbScan(await res.json());
+    } catch (err) {
+      setLiveError(`USB scan failed: ${err.message}`);
+    }
+  }
+
+  async function handleImportUsbVideo(filePath) {
+    setImportingUsb(true);
+    try {
+      const res = await fetch('/api/drone/import-usb', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ filePath }),
+      });
+      if (res.ok) {
+        await onRefreshData();
+        onClose();
+      }
+    } finally {
+      setImportingUsb(false);
+    }
   }
 
   async function handleDisconnectDrone() {
@@ -387,11 +440,69 @@ export default function PipelineModal({ token, orthomosaic, initialTab = 'video'
                 }}
                 style={{ width: '100%', padding: 8, borderRadius: 8, border: '1px solid #cbd5e1' }}
               >
-                <option value="usb_capture">USB / HDMI Drone Controller Capture</option>
+                <option value="usb_capture">IZI Drone / USB B-to-C Live Video (UVC)</option>
                 <option value="rtsp_url">Local Drone Stream URL (HTTP / MJPEG)</option>
                 <option value="local_sim">Local Drone Telemetry &amp; Feed (Offline Demo)</option>
               </select>
             </div>
+
+            {droneMode === 'usb_capture' && (
+              <div className="form-group">
+                <label>USB Video Device (IZI Drone / Capture Card)</label>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <select
+                    value={selectedDeviceId}
+                    onChange={(e) => setSelectedDeviceId(e.target.value)}
+                    style={{ flex: 1 }}
+                  >
+                    {videoDevices.length === 0 ? (
+                      <option value="">Default USB Video Device</option>
+                    ) : (
+                      videoDevices.map((d, idx) => (
+                        <option key={d.deviceId || idx} value={d.deviceId}>
+                          {d.label || `USB Camera / Drone Device ${idx + 1}`}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                  <button type="button" className="btn-secondary" onClick={handleScanUsbDrive}>
+                    Scan IZI USB Storage
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {usbScan && (
+              <div className="panel-section" style={{ marginBottom: 10, fontSize: 12 }}>
+                <strong>Connected USB Drives:</strong> {usbScan.drives.join(', ') || 'None'}
+                {usbScan.files.filter((f) => f.type === 'video').length > 0 ? (
+                  <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {usbScan.files
+                      .filter((f) => f.type === 'video')
+                      .slice(0, 5)
+                      .map((f) => (
+                        <div key={f.path} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span>
+                            {f.name} ({f.sizeMB} MB on {f.drive})
+                          </span>
+                          <button
+                            className="btn-primary"
+                            style={{ width: 'auto', padding: '4px 10px', fontSize: 11 }}
+                            disabled={importingUsb}
+                            onClick={() => handleImportUsbVideo(f.path)}
+                          >
+                            {importingUsb ? 'Importing...' : 'Import & Analyze'}
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+                ) : (
+                  <div style={{ marginTop: 4, color: '#64748b' }}>
+                    No drone .MP4/.MOV files found in DCIM folders on external drives.
+                  </div>
+                )}
+              </div>
+            )}
 
             {droneMode === 'rtsp_url' && (
               <div className="form-group">

@@ -108,28 +108,28 @@ export default function App() {
         setImageVersion((v) => v + 1);
         if (!orthoData.videoUrl) setViewMode('panorama');
       }
+
+      await Promise.all([
+        fetchLayer('roads', setRoads),
+        fetchLayer('buildings', setBuildings),
+        fetch('/api/video/timeline', { headers })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((tl) => {
+            setTimeline(tl);
+            if (tl?.samples?.length) setLiveSample(tl.samples[0]);
+          })
+          .catch(() => {}),
+        fetch('/api/reviews', { headers })
+          .then((r) => (r.ok ? r.json() : { logs: [] }))
+          .then((d) => setReviewLogs(d.logs || []))
+          .catch(() => {}),
+      ]);
     } catch {
       errors.push('Failed to load scene metadata.');
+    } finally {
+      setLayerErrors(errors);
+      setAuthChecked(true);
     }
-
-    await Promise.all([
-      fetchLayer('roads', setRoads),
-      fetchLayer('buildings', setBuildings),
-      fetch('/api/video/timeline', { headers })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((tl) => {
-          setTimeline(tl);
-          if (tl?.samples?.length) setLiveSample(tl.samples[0]);
-        })
-        .catch(() => {}),
-      fetch('/api/reviews', { headers })
-        .then((r) => (r.ok ? r.json() : { logs: [] }))
-        .then((d) => setReviewLogs(d.logs || []))
-        .catch(() => {}),
-    ]);
-
-    setLayerErrors(errors);
-    setAuthChecked(true);
   }, [token]);
 
   useEffect(() => {
