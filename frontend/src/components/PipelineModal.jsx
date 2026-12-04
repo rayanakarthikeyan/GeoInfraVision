@@ -485,7 +485,7 @@ export default function PipelineModal({ token, orthomosaic, initialTab = 'video'
                 }}
                 style={{ width: '100%', padding: 8, borderRadius: 8, border: '1px solid #cbd5e1' }}
               >
-                <option value="usb_capture">IZI Drone / USB B-to-C Live Video (UVC)</option>
+                <option value="usb_capture">USB video capture (UVC)</option>
                 <option value="rtsp_url">Local Drone Stream URL (HTTP / MJPEG)</option>
                 <option value="local_sim">Local Drone Telemetry &amp; Feed (Offline Demo)</option>
               </select>
@@ -493,7 +493,7 @@ export default function PipelineModal({ token, orthomosaic, initialTab = 'video'
 
             {droneMode === 'usb_capture' && (
               <div className="form-group">
-                <label>USB Video Device (IZI Drone / Capture Card)</label>
+                <label>USB video device or capture card</label>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <select
                     value={selectedDeviceId}

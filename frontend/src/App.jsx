@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
+  ClipboardList,
   Download,
   FileDown,
   FileText,
@@ -16,6 +17,7 @@ import LoginScreen from './components/LoginScreen.jsx';
 import GeoHexMap from './components/GeoHexMap.jsx';
 import LiveVideoPlayer from './components/LiveVideoPlayer.jsx';
 import PipelineModal from './components/PipelineModal.jsx';
+import SurveyWorkspace from './components/SurveyWorkspace.jsx';
 import {
   buildMunicipalInsights,
   downloadInsightsCSV,
@@ -23,9 +25,53 @@ import {
 } from './utils/municipalInsights.js';
 
 export default function App() {
-  const [token, setToken] = useState(() => localStorage.getItem('geohex_token') || '');
+  const [session, setSession] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [analyzer, setAnalyzer] = useState(false);
 
+  useEffect(() => {
+    const token = localStorage.getItem('geohex_token');
+    if (!token) {
+      setAuthChecked(true);
+      return;
+    }
+    const controller = new AbortController();
+    fetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })
+      .then(async (response) => {
+        if (response.status === 401) localStorage.removeItem('geohex_token');
+        if (response.ok) setSession({ ...await response.json(), token });
+      })
+      .catch(() => {})
+      .finally(() => { if (!controller.signal.aborted) setAuthChecked(true); });
+    return () => controller.abort();
+  }, []);
+
+  function handleLogin(data) {
+    localStorage.setItem('geohex_token', data.token);
+    setSession(data);
+  }
+
+  async function handleLogout() {
+    if (session) {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.token}` },
+      }).catch(() => {});
+    }
+    localStorage.removeItem('geohex_token');
+    setAnalyzer(false);
+    setSession(null);
+  }
+
+  if (!authChecked) return <main className="login-page"><p className="survey-loading">Opening GeoInfraVision…</p></main>;
+  if (!session) return <LoginScreen onLogin={handleLogin} />;
+  if (analyzer && session.access === 'admin') {
+    return <VideoAnalyzer token={session.token} onSignOut={handleLogout} onOpenSurveys={() => setAnalyzer(false)} />;
+  }
+  return <SurveyWorkspace session={session} onSignOut={handleLogout} onOpenAnalyzer={() => setAnalyzer(true)} />;
+}
+
+function VideoAnalyzer({ token, onSignOut, onOpenSurveys }) {
   const [orthomosaic, setOrthomosaic] = useState(null);
   const [imageVersion, setImageVersion] = useState(1);
   const [timeline, setTimeline] = useState(null);
@@ -52,23 +98,6 @@ export default function App() {
   const [reviewNotes, setReviewNotes] = useState('');
   const [modalTab, setModalTab] = useState(null); // null | 'video' | 'live' | 'pipeline'
 
-  const handleLogin = (newToken) => {
-    localStorage.setItem('geohex_token', newToken);
-    setToken(newToken);
-    setAuthChecked(true);
-  };
-
-  const handleLogout = async () => {
-    if (token) {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      }).catch(() => {});
-    }
-    localStorage.removeItem('geohex_token');
-    setToken('');
-  };
-
   const loadAllData = useCallback(async () => {
     if (!token) return;
     const headers = { Authorization: `Bearer ${token}` };
@@ -78,8 +107,7 @@ export default function App() {
       try {
         const res = await fetch(`/api/geojson/${name}`, { headers });
         if (res.status === 401) {
-          localStorage.removeItem('geohex_token');
-          setToken('');
+          onSignOut();
           return;
         }
         const data = await res.json();
@@ -97,9 +125,7 @@ export default function App() {
     try {
       const orthoRes = await fetch('/api/orthomosaic', { headers });
       if (orthoRes.status === 401) {
-        localStorage.removeItem('geohex_token');
-        setToken('');
-        setAuthChecked(true);
+        onSignOut();
         return;
       }
       if (orthoRes.ok) {
@@ -128,16 +154,11 @@ export default function App() {
       errors.push('Failed to load scene metadata.');
     } finally {
       setLayerErrors(errors);
-      setAuthChecked(true);
     }
-  }, [token]);
+  }, [token, onSignOut]);
 
   useEffect(() => {
-    if (!token) {
-      setAuthChecked(true);
-      return;
-    }
-    loadAllData();
+    if (token) loadAllData();
   }, [token, loadAllData]);
 
   const detectionStats = useMemo(() => {
@@ -212,9 +233,6 @@ export default function App() {
     [meta, timeline]
   );
 
-  if (!authChecked) return null;
-  if (!token) return <LoginScreen onLogin={handleLogin} />;
-
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -247,13 +265,16 @@ export default function App() {
           )}
         </div>
         <div className="topbar-actions">
+          <button className="btn-top" onClick={onOpenSurveys}>
+            <ClipboardList size={14} /> Survey workspace
+          </button>
           <button className="btn-top" onClick={() => setModalTab('video')}>
             <Upload size={14} /> Upload Video
           </button>
           <button className="btn-top" onClick={() => setModalTab('live')}>
             <Radio size={14} /> Live Drone Feed
           </button>
-          <button className="btn-top" onClick={handleLogout}>
+          <button className="btn-top" onClick={onSignOut}>
             <LogOut size={14} /> Sign Out
           </button>
         </div>

@@ -4,21 +4,23 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
-const { db, verifyPassword, createSession, getSession, deleteSession } = require('./db');
+const { db, DATA_DIR, findUser, verifyPassword, createSession, getSession, deleteSession } = require('./db');
+const { surveyRoutes } = require('./survey-routes');
 
 const app = express();
 const PORT = process.env.PORT || 4000;
 
 const ROOT_DIR = path.join(__dirname, '..');
-const DATA_DIR = path.join(ROOT_DIR, 'data');
 const GEOJSON_DIR = path.join(DATA_DIR, 'geojson');
 const ORTHO_DIR = path.join(DATA_DIR, 'orthomosaics');
 const DRONE_DIR = path.join(DATA_DIR, 'drone_images');
 const VIDEO_DIR = path.join(DATA_DIR, 'drone_videos');
 const PIPELINE_DIR = path.join(ROOT_DIR, 'pipeline');
 const FRONTEND_DIST = path.join(ROOT_DIR, 'frontend', 'dist');
-const VENV_PYTHON = path.join(ROOT_DIR, '.venv', 'Scripts', 'python.exe');
-const PYTHON_BIN = fs.existsSync(VENV_PYTHON) ? VENV_PYTHON : 'python';
+const VENV_PYTHON = process.platform === 'win32'
+  ? path.join(ROOT_DIR, '.venv', 'Scripts', 'python.exe')
+  : path.join(ROOT_DIR, '.venv', 'bin', 'python');
+const PYTHON_BIN = process.env.GEOHEX_PYTHON || (fs.existsSync(VENV_PYTHON) ? VENV_PYTHON : 'python');
 
 fs.mkdirSync(DRONE_DIR, { recursive: true });
 fs.mkdirSync(VIDEO_DIR, { recursive: true });
@@ -49,13 +51,19 @@ const ALLOWED_LAYERS = new Set(['wards', 'roads', 'buildings', 'drainage_buffer'
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
-// Serve local orthomosaic imagery & uploaded drone videos (supports HTTP Range seeking)
-app.use('/orthomosaics', express.static(ORTHO_DIR));
-app.use('/videos', express.static(VIDEO_DIR));
+const SESSION_COOKIE = 'geohex_session';
+const COOKIE_OPTIONS = { httpOnly: true, sameSite: 'strict', path: '/' };
+
+function sessionToken(req) {
+  const auth = req.headers.authorization || '';
+  return auth.startsWith('Bearer ') ? auth.slice(7) : null;
+}
 
 function requireAuth(req, res, next) {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  if (req.session) return next();
+  const cookie = ['GET', 'HEAD'].includes(req.method) &&
+    req.headers.cookie?.match(/(?:^|;\s*)geohex_session=([a-f0-9]{48})(?:;|$)/)?.[1];
+  const token = sessionToken(req) || cookie;
   const session = getSession(token);
   if (!session) {
     return res.status(401).json({ error: 'Authentication required. Please log in.' });
@@ -64,32 +72,55 @@ function requireAuth(req, res, next) {
   next();
 }
 
+function requireAdmin(req, res, next) {
+  if (req.session.access !== 'admin') return res.status(403).json({ error: 'Super Admin access is required.' });
+  next();
+}
+
+function sessionProfile(session) {
+  return {
+    role: session.role, access: session.access, username: session.username, name: session.display_name,
+    localAdministrator: session.user_id === null,
+  };
+}
+
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', app: 'GeoHex', mode: '100% Local Offline' });
 });
 
 app.post('/api/auth/login', (req, res) => {
-  const { password } = req.body || {};
-  if (!password || typeof password !== 'string') {
+  const { password, username } = req.body || {};
+  if (typeof password !== 'string' || !password || password.length > 128) {
     return res.status(400).json({ error: 'Password is required.' });
   }
-  if (!verifyPassword(password)) {
-    return res.status(401).json({ error: 'Incorrect password. Please try again.' });
+  if (username != null && (typeof username !== 'string' || username.length > 40)) {
+    return res.status(400).json({ error: 'Enter a valid username.' });
   }
-  const token = createSession();
-  res.json({ token, role: 'Municipal Engineer' });
+  const name = username?.trim();
+  const user = name ? findUser(name) : null;
+  if (name ? !user || !verifyPassword(password, user) : !verifyPassword(password)) {
+    return res.status(401).json({ error: 'The sign-in details are incorrect.' });
+  }
+  const token = createSession(user);
+  res.cookie(SESSION_COOKIE, token, COOKIE_OPTIONS).json({ token, ...sessionProfile(getSession(token)) });
 });
 
 app.post('/api/auth/logout', (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  const token = sessionToken(req);
   if (token) deleteSession(token);
-  res.json({ ok: true });
+  res.clearCookie(SESSION_COOKIE, COOKIE_OPTIONS).json({ ok: true });
 });
 
 app.get('/api/auth/me', requireAuth, (req, res) => {
-  res.json({ authenticated: true, role: req.session.role });
+  res.cookie(SESSION_COOKIE, req.session.token, COOKIE_OPTIONS).json({ authenticated: true, ...sessionProfile(req.session) });
 });
+
+app.use('/api/surveys', surveyRoutes({ requireAuth, pythonBin: PYTHON_BIN, pipelineDir: PIPELINE_DIR }));
+
+// The older analyzer operates on shared local files accessible to the administrator.
+app.use('/orthomosaics', requireAuth, requireAdmin, express.static(ORTHO_DIR, { fallthrough: false }));
+app.use('/videos', requireAuth, requireAdmin, express.static(VIDEO_DIR, { fallthrough: false }));
+app.use('/api', requireAuth, requireAdmin);
 
 app.get('/api/orthomosaic', requireAuth, (_req, res) => {
   const metaPath = path.join(ORTHO_DIR, 'metadata.json');
@@ -105,10 +136,13 @@ app.get('/api/orthomosaic', requireAuth, (_req, res) => {
   if (fs.existsSync(DRONE_DIR)) {
     droneImages = fs.readdirSync(DRONE_DIR).filter((f) => /\.(jpe?g|png|tif?f)$/i.test(f));
   }
+  const videoFile = metadata?.video_file;
+  const videoAvailable = typeof videoFile === 'string' && path.basename(videoFile) === videoFile &&
+    fs.statSync(path.join(VIDEO_DIR, videoFile), { throwIfNoEntry: false })?.isFile();
   res.json({
     metadata,
     imageUrl: metadata ? `/orthomosaics/${metadata.image_file}` : null,
-    videoUrl: metadata?.video_file ? `/videos/${metadata.video_file}` : null,
+    videoUrl: videoAvailable ? `/videos/${encodeURIComponent(videoFile)}` : null,
     droneImageCount: droneImages.length,
     droneImages: droneImages.slice(0, 20),
   });

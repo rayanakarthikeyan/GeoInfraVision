@@ -16,22 +16,25 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IMAGES_DIR = os.path.join(BASE_DIR, "data", "drone_images")
 
 
-def clear_previous_frames():
-    if os.path.exists(IMAGES_DIR):
-        for f in glob.glob(os.path.join(IMAGES_DIR, "*.jpg")) + glob.glob(os.path.join(IMAGES_DIR, "*.jpeg")):
+def clear_previous_frames(images_dir):
+    if os.path.exists(images_dir):
+        for f in glob.glob(os.path.join(images_dir, "*.jpg")) + glob.glob(os.path.join(images_dir, "*.jpeg")):
             try:
                 os.remove(f)
             except OSError:
                 pass
 
 
-def extract_frames(video_path: str, fps: float = 1.5, max_frames: int = 60, clear_old: bool = True) -> dict:
+def extract_frames(
+    video_path: str, fps: float = 1.5, max_frames: int = 60,
+    clear_old: bool = True, images_dir: str = IMAGES_DIR,
+) -> dict:
     if not os.path.exists(video_path):
         return {"ok": False, "error": f"Video file not found: {video_path}", "frames_extracted": 0}
 
-    os.makedirs(IMAGES_DIR, exist_ok=True)
+    os.makedirs(images_dir, exist_ok=True)
     if clear_old:
-        clear_previous_frames()
+        clear_previous_frames(images_dir)
 
     stem = os.path.splitext(os.path.basename(video_path))[0].replace(" ", "_")
 
@@ -63,9 +66,11 @@ def extract_frames(video_path: str, fps: float = 1.5, max_frames: int = 60, clea
                 continue
             consecutive_failures = 0
             if idx % step == 0:
+                out_file = os.path.join(images_dir, f"{stem}_frame_{saved + 1:04d}.jpg")
+                if not cv2.imwrite(out_file, frame, [int(cv2.IMWRITE_JPEG_QUALITY), 92]):
+                    cap.release()
+                    return {"ok": False, "error": "Could not write extracted keyframes."}
                 saved += 1
-                out_file = os.path.join(IMAGES_DIR, f"{stem}_frame_{saved:04d}.jpg")
-                cv2.imwrite(out_file, frame, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
             idx += 1
         cap.release()
 
@@ -77,7 +82,7 @@ def extract_frames(video_path: str, fps: float = 1.5, max_frames: int = 60, clea
             "total_video_frames": total_frames,
             "native_fps": round(native_fps, 2),
             "frames_extracted": saved,
-            "output_dir": "data/drone_images/",
+            "output_dir": "data/drone_images/" if images_dir == IMAGES_DIR else images_dir,
         }
     except ImportError:
         pass
@@ -85,7 +90,7 @@ def extract_frames(video_path: str, fps: float = 1.5, max_frames: int = 60, clea
     # 2. Fallback to ffmpeg CLI if installed
     ffmpeg_bin = shutil.which("ffmpeg")
     if ffmpeg_bin:
-        out_pattern = os.path.join(IMAGES_DIR, f"{stem}_frame_%04d.jpg")
+        out_pattern = os.path.join(images_dir, f"{stem}_frame_%04d.jpg")
         cmd = [
             ffmpeg_bin, "-y", "-i", video_path,
             "-vf", f"fps={fps}", "-frames:v", str(max_frames), "-q:v", "2",
@@ -93,7 +98,7 @@ def extract_frames(video_path: str, fps: float = 1.5, max_frames: int = 60, clea
         ]
         proc = subprocess.run(cmd, capture_output=True, text=True)
         if proc.returncode == 0:
-            created = sorted(glob.glob(os.path.join(IMAGES_DIR, f"{stem}_frame_*.jpg")))
+            created = sorted(glob.glob(os.path.join(images_dir, f"{stem}_frame_*.jpg")))
             return {
                 "ok": len(created) > 0,
                 "engine": "ffmpeg",

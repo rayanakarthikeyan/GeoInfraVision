@@ -10,6 +10,7 @@ frontend/dist/
 data/geohex.db
 data/geohex.db-wal
 data/geohex.db-shm
+data/surveys/
 data/drone_videos/*
 data/drone_images/*
 !data/drone_videos/.gitkeep

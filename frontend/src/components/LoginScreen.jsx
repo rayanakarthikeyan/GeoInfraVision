@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Lock, ShieldCheck } from 'lucide-react';
 
 export default function LoginScreen({ onLogin }) {
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -14,13 +15,13 @@ export default function LoginScreen({ onLogin }) {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ username, password }),
       });
       const data = await res.json();
       if (!res.ok) {
         setError(data.error || 'Login failed');
       } else {
-        onLogin(data.token);
+        onLogin(data);
       }
     } catch {
       setError('Cannot reach local GeoHex server. Ensure the backend is running.');
@@ -36,24 +37,28 @@ export default function LoginScreen({ onLogin }) {
           <ShieldCheck size={14} />
           100% Local &amp; Offline
         </div>
-        <h1>GeoHex Municipal Portal</h1>
+        <h1>GeoInfraVision</h1>
         <p>
-          Sign in to inspect drone orthomosaics, infrastructure gaps, and AI detections on your
-          local machine.
+          Sign in to plan surveys, verify aerial evidence, and view municipal reports.
         </p>
 
         {error && <div className="error-msg">{error}</div>}
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">
-            <label htmlFor="password">Officer Access Password</label>
+            <label htmlFor="username">Username</label>
+            <input id="username" value={username} maxLength={40} autoComplete="username"
+              onChange={(event) => setUsername(event.target.value)} placeholder="Leave blank for the local administrator" />
+          </div>
+          <div className="form-group">
+            <label htmlFor="password">Password</label>
             <input
               id="password"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter local access password"
-              autoFocus
+              autoComplete="current-password"
               required
             />
           </div>
@@ -62,10 +67,6 @@ export default function LoginScreen({ onLogin }) {
             {loading ? 'Verifying...' : 'Open Dashboard'}
           </button>
         </form>
-
-        <div className="demo-hint">
-          Default offline demo password: <strong>geohex2026</strong>
-        </div>
       </div>
     </div>
   );
