@@ -31,11 +31,27 @@ Invoke-RestMethod http://127.0.0.1:4000/api/health
 
 During frontend development, keep the backend running and use `npm.cmd --prefix frontend run dev` in a second terminal. Open the address Vite prints, normally [http://127.0.0.1:5173](http://127.0.0.1:5173). Rebuild the frontend after changes to serve the new version on port 4000.
 
+## Demo accounts
+
+After installing the backend dependencies, run this command from the repository root to seed the three accounts in your local SQLite database. You can run it again to check which accounts are already seeded.
+
+```powershell
+npm.cmd --prefix backend run seed:demo
+```
+
+| Role | Username | Password |
+| --- | --- | --- |
+| Super Admin | `demo-admin` | `geohex-demo-admin` |
+| Drone Survey Operator | `demo-operator` | `geohex-demo-operator` |
+| Municipal Viewer | `demo-viewer` | `geohex-demo-viewer` |
+
+Use these shared credentials for local demos. Select **Sign out** before switching roles. Assign a project to `demo-operator` to populate its dashboard, then approve a survey to make the project visible to `demo-viewer`.
+
 ## Survey workflow
 
 ### 1. Set up the project as Super Admin
 
-1. In **Accounts**, create a **Drone Survey Operator** and a **Municipal Viewer** account.
+1. Use the seeded operator and viewer accounts for a demo, or create named accounts under **Accounts**.
 2. In **Projects**, select **New project**. Enter a location and a brief that says what the operator should capture, then assign the operator.
 3. If the area boundary is available, upload a WGS84 GeoJSON Polygon or MultiPolygon using longitude, latitude coordinate order. For a rectangular survey area, enter the four edges in decimal degrees. Saving the project creates its first draft survey.
 
