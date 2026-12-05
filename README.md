@@ -2,6 +2,8 @@
 
 GeoInfraVision is an offline survey workspace for municipal infrastructure teams. It connects project assignments, IZI Mini media uploads, evidence review, and municipal reports. The backend stores survey records in SQLite and serves the dashboard and map from the same machine.
 
+The project overview covers the problem statement, survey workflow, and how the app supports municipal decisions. [Project overview](docs/PROJECT_OVERVIEW.md)
+
 ## Local setup on Windows
 
 Install Git, Node.js with npm, and Python 3.10 or newer. The build has been verified with Node 20.20.0. The first install needs access to the npm and Python package registries. Once installed, the survey workflow runs on localhost.
