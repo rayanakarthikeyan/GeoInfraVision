@@ -37,6 +37,7 @@ export default function GeoHexMap({
     if (mapRef.current && crsModeRef.current === targetMode) return;
 
     if (mapRef.current) {
+      mapRef.current.stop();
       mapRef.current.remove();
       mapRef.current = null;
     }
@@ -49,6 +50,7 @@ export default function GeoHexMap({
       minZoom: isPixelCrs ? -3 : 14,
       maxZoom: isPixelCrs ? 4 : 20,
       zoomControl: true,
+      zoomAnimation: false,
       attributionControl: false,
     });
 
@@ -113,6 +115,7 @@ export default function GeoHexMap({
   useEffect(() => {
     return () => {
       if (mapRef.current) {
+        mapRef.current.stop();
         mapRef.current.remove();
         mapRef.current = null;
       }
@@ -146,7 +149,7 @@ export default function GeoHexMap({
     const url = `${orthomosaic.imageUrl}?v=${imageVersion}`;
     const overlay = L.imageOverlay(url, bounds, { opacity: 1 }).addTo(map);
     layersRef.current.ortho = overlay;
-    map.fitBounds(bounds, { padding: [12, 12] });
+    map.fitBounds(bounds, { padding: [12, 12], animate: false });
   }, [orthomosaic, imageVersion, isPixelCrs]);
 
   // Render Roads / Paths (Blue LineStrings)
