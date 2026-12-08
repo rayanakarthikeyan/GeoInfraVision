@@ -251,25 +251,35 @@ function getDashboard() {
   return { tickets: enriched, wards, rates, complaints: linked, categories: CATEGORIES };
 }
 
-function budgetPlan(cap, tickets) {
+function budgetPlan(cap, tickets, wardId) {
   let balance = cap;
   const selected = [];
+  const deferred = [];
   for (const ticket of tickets) {
     const cost = ticket.estimated_paise;
-    if (ticket.status !== 'verified' || !ticket.ward || cost == null || cost <= 0 || cost > balance) continue;
+    if (ticket.status !== 'verified' || !ticket.ward || cost == null || cost <= 0 ||
+      (wardId && ticket.ward.id !== wardId)) continue;
+    if (cost > balance) {
+      deferred.push(ticket);
+      continue;
+    }
     balance -= cost;
     selected.push(ticket);
   }
-  return { selected, total: cap - balance, balance };
+  return { selected, deferred, total: cap - balance, balance };
 }
 
-function approveBudget(cap, actor, expected) {
+function approveBudget(cap, actor, expected, wardId) {
   return db.transaction(() => {
-    const { selected, total } = budgetPlan(cap, getDashboard().tickets);
+    const { selected, total } = budgetPlan(cap, getDashboard().tickets, wardId);
     requireCondition(selected.length, 'No verified and costed ward tickets fit this budget.', 409);
     const ids = selected.map(({ id }) => id);
     requireCondition(Array.isArray(expected?.items) && JSON.stringify(expected.items) === JSON.stringify(ids) &&
       expected.total === total, 'The proposed repairs or costs changed. Recalculate the budget plan.', 409);
+    if (expected.costs !== undefined) {
+      requireCondition(JSON.stringify(expected.costs) === JSON.stringify(selected.map(({ estimated_paise }) => estimated_paise)),
+        'The proposed repairs or costs changed. Recalculate the budget plan.', 409);
+    }
     const approve = db.prepare(`UPDATE maintenance_tickets SET status='approved',
       approved_cost=?, approved_rate=?, approved_ward=? WHERE id=? AND status='verified'`);
     selected.forEach((ticket) => approve.run(ticket.estimated_paise, ticket.rate_source, JSON.stringify(ticket.ward), ticket.id));

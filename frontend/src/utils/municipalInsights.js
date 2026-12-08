@@ -5,7 +5,9 @@
 export function buildMunicipalInsights(meta, timelineSamples = []) {
   const base = meta?.municipal_summary || {};
 
+  timelineSamples = timelineSamples.filter((sample) => sample?.municipal_summary);
   const hasTimeline = timelineSamples.length > 0;
+  if (!hasTimeline && !Object.keys(base).length) return [];
   const reviewedMax = timelineSamples.reduce((max, sample) => sample.building_source === 'reviewed_frontage'
     ? Math.max(max, sample.buildings?.length || 0) : max, 0);
 
@@ -41,7 +43,7 @@ export function buildMunicipalInsights(meta, timelineSamples = []) {
     priority: 'Info',
     finding: reviewedMax
       ? `Up to ${reviewedMax} foreground frontage groups are visible in one reviewed frame.`
-      : 'Automatic structure candidates are available for frame-by-frame review.',
+      : hasTimeline ? 'Inspect structure candidates on individual frames.' : 'Inspect visible structures in the panorama.',
     suggestion: 'Use surveyed footprints or a verified building register for site totals, parcel boundaries, and floor counts.',
   });
 
@@ -51,24 +53,24 @@ export function buildMunicipalInsights(meta, timelineSamples = []) {
       insights.push({
         category: 'Road & Connectivity',
         priority: 'High',
-        finding: `Unpaved / dirt road surface detected in this area.`,
+        finding: 'The imagery suggests an unpaved road surface.',
         suggestion:
-          'Prioritize blacktopping or Cement Concrete (CC) road laying and add side stormwater drains to prevent monsoon waterlogging.',
+          'Verify the surface and drainage on site before selecting any improvement.',
       });
     } else if (hasDamage) {
       insights.push({
         category: 'Road & Connectivity',
         priority: 'High',
-        finding: `${roadType} present, with visible surface wear or pothole spots.`,
+        finding: `${roadType} was suggested. Surface condition needs a closer inspection.`,
         suggestion:
-          'Assign Engineering Maintenance team for pothole patching and surface re-carpeting before heavy rain.',
+          'Ask the maintenance team to check the surface at ground level and estimate any repair.',
       });
     } else {
       insights.push({
         category: 'Road & Connectivity',
         priority: 'Low',
-        finding: `${roadType} detected in generally good, intact condition.`,
-        suggestion: 'Routine periodic inspection only; no urgent resurfacing needed.',
+        finding: `The imagery suggests ${roadType}.`,
+        suggestion: 'Check surface condition during the next site inspection.',
       });
     }
   } else {
@@ -85,16 +87,16 @@ export function buildMunicipalInsights(meta, timelineSamples = []) {
     insights.push({
       category: 'Electrical & Utility Lines',
       priority: 'Medium',
-      finding: 'Overhead electrical wires are present along the street corridor.',
+      finding: 'The imagery contains lines that may be overhead cables.',
       suggestion:
-        'Coordinate with the Electricity Department for safety clearance before any road widening, crane work, or tree trimming; evaluate underground cabling.',
+        'Confirm the line location with the utility operator before road works or tree trimming.',
     });
   } else {
     insights.push({
       category: 'Electrical & Utility Lines',
       priority: 'Low',
-      finding: 'No low-hanging or prominent overhead electrical wires detected.',
-      suggestion: 'Standard utility clearance applies.',
+      finding: 'Overhead lines could not be established from the available imagery.',
+      suggestion: 'Check utility records and site clearances before work.',
     });
   }
 
@@ -103,7 +105,7 @@ export function buildMunicipalInsights(meta, timelineSamples = []) {
     insights.push({
       category: 'Greenery & Trees',
       priority: 'Low',
-      finding: `Healthy green cover observed (~${avgVeg}% vegetation across frames).`,
+      finding: `Screening estimated about ${avgVeg}% visible vegetation.`,
       suggestion:
         wiresAvailable
           ? 'Schedule selective branch trimming where tree canopies approach overhead electrical lines.'
@@ -113,8 +115,8 @@ export function buildMunicipalInsights(meta, timelineSamples = []) {
     insights.push({
       category: 'Greenery & Trees',
       priority: 'Medium',
-      finding: `Low greenery / tree cover observed (~${avgVeg}% across frames).`,
-      suggestion: 'Include avenue tree plantation along road shoulders in the next ward greening drive.',
+      finding: `Screening estimated about ${avgVeg}% visible vegetation.`,
+      suggestion: 'Review existing street trees and available planting space during the site visit.',
     });
   }
 
@@ -123,9 +125,9 @@ export function buildMunicipalInsights(meta, timelineSamples = []) {
     insights.push({
       category: 'Water Bodies & Drainage',
       priority: 'High',
-      finding: 'Open water body (lake, river, or canal) detected in the survey area.',
+      finding: 'Screening flagged a possible open water feature.',
       suggestion:
-        'Inspect banks for encroachment, verify 30m no-build buffer compliance, and schedule pre-monsoon desilting.',
+        'Confirm the feature and its boundaries with a site survey and official mapping.',
     });
   } else {
     insights.push({

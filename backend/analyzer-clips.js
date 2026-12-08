@@ -1,9 +1,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { DATA_DIR } = require('./db');
+const clipReviews = require('./demo/clip-reviews.json');
 
 const root = path.join(DATA_DIR, 'analyzer_clips');
 const clipIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -52,6 +53,19 @@ async function runAnalysis(python, pipelineDir, name, args) {
   return result;
 }
 
+async function applyClipReview(scene, videoPath, sizeBytes) {
+  if (!Object.values(clipReviews).some((record) => record.sizeBytes === sizeBytes)) return;
+  const hash = createHash('sha256');
+  for await (const chunk of fs.createReadStream(videoPath)) hash.update(chunk);
+  const match = clipReviews[hash.digest('hex')];
+  if (!match) return;
+  await Promise.all([
+    fs.promises.writeFile(path.join(scene.dir, 'reviewed_buildings.json'),
+      JSON.stringify({ ...match.review, video_file: path.basename(videoPath) })),
+    fs.promises.writeFile(path.join(scene.dir, 'analysis_notes.json'), JSON.stringify(match.notes)),
+  ]);
+}
+
 async function saveClip(file, fps, python, pipelineDir) {
   const id = randomUUID();
   const scene = scenePaths(path.join(root, id), id);
@@ -59,6 +73,7 @@ async function saveClip(file, fps, python, pipelineDir) {
   try {
     await fs.promises.mkdir(scene.videoDir, { recursive: true });
     await fs.promises.rename(file.path, videoPath);
+    await applyClipReview(scene, videoPath, file.size);
     const frames = await runAnalysis(python, pipelineDir, 'video_ingest.py',
       ['--video', videoPath, '--fps', String(fps), '--data-dir', scene.dir]);
     const analysis = await runAnalysis(python, pipelineDir, 'video_analyze.py',

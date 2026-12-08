@@ -13,6 +13,7 @@ data/geohex.db-shm
 data/surveys/
 data/analyzer_clips/
 data/maintenance/
+data/prototype/
 data/drone_videos/*
 data/drone_images/*
 data/geojson/yolov8_detections.json

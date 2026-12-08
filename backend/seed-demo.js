@@ -29,6 +29,9 @@ try {
     seedAnalyzerScene();
     console.log(`Demo road survey ready (project ${id}).`);
   }
+  if (process.argv.includes('--maintenance')) {
+    require('./seed-maintenance-demo').seedMaintenanceDemo();
+  }
 } catch (error) {
   console.error(`Could not prepare the demo. ${error.message}`);
   process.exitCode = 1;

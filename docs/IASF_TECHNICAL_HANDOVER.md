@@ -147,9 +147,9 @@ Follow the [Windows installation instructions](../README.md#local-setup-on-windo
 Run from the repository root in PowerShell.
 
 ```powershell
-$env:GEOHEX_DATA_DIR = Join-Path (Get-Location).Path 'data\surveys\demo-runtime'
+$env:GEOHEX_DATA_DIR = Join-Path (Get-Location).Path 'data\prototype\demo-runtime'
 $env:PORT = '4170'
-npm.cmd --prefix backend run seed:demo -- --survey
+npm.cmd --prefix backend run seed:demo -- --survey --maintenance
 npm.cmd --prefix frontend run build
 npm.cmd --prefix backend start
 ```
@@ -159,7 +159,8 @@ Open [the local prototype](http://127.0.0.1:4170). Follow the [demo account tabl
 | Presentation step | What to show |
 | --- | --- |
 | **Problem and users** | Explain how verified maintenance evidence helps a municipal officer decide what to inspect or revisit. |
-| **Admin clip** | Sign in as `demo-admin`. Open **Video analyzer → Clip analysis**, play or scrub the video, and show the right-hand **Frame analysis** panel. Switch to **Stitched Panorama** to show the image-space overlay and review controls. |
+| **Admin clip** | Sign in as `demo-admin`. Open **Video analyzer** and upload either local original clip. Play or scrub the video in **Clip analysis**. Show the **Frame analysis** and **Municipal Insights & Recommendations** panels. Switch to **Stitched Panorama** to show the image-space overlay and review controls. |
+| **Budget recommendations** | Open **Maintenance → Budget** as `demo-admin`. Select **Demo West Ward** and preview ₹2,000. The streetlight repair costs ₹1,300, ₹700 remains, and the ₹1,050 clean-up is deferred. Switch the interface to Telugu or Hindi to review the same plan. |
 | **Approved survey map** | Sign in as `demo-viewer`. Open **Demo · Sample locality road survey → Imagery & GIS**. Point out the boundary, simulated road plan, and accepted finding. |
 | **Baseline and follow-up** | Open **History & requests**. Show the two approved visits, the change from 40% to 12%, and the unchanged sample denominator of 1,000 m. |
 | **Evidence and export** | Open **AERIS & reports** and download the PDF or CSV. Explain that validation on field-measured segments is the next milestone. |
@@ -181,12 +182,12 @@ IUCEE's published project report describes milestone reviews supported by user r
 | Failure mode | How to identify it and recover |
 | --- | --- |
 | Missing JPEG coordinates | Read the upload warning and inspect the original file. Use a separately verified location for findings or a prepared georeferenced overlay. |
-| Clip will not play or decode | Verify the original and test an H.264 MP4 in the same browser. With an isolated demo data directory, use the existing seeded clip or the visit-specific screening path. |
+| Clip will not play or decode | Import the local original with **Upload Video** and test an H.264 MP4 in the same browser. The bundled panorama offers illustrative recommendations before an upload. |
 | Shadows, occlusion, or unusual camera angle | Review the image and flag questionable detections. Use another view or field observation before reporting the asset or defect. |
 | YOLO layer is missing after changing the image | Run detection on the active panorama. Verify the weights and Python environment. A valid model run can also return an empty layer. |
 | Missing or unequal assessment coverage | Compare lengths, source, and segment list before interpreting the difference. Carry unassessed segments forward for a later visit. |
 | PDF generator unavailable | Confirm the selected interpreter can import ReportLab and Pillow. Use CSV during recovery. |
-| Demo upload generates results in the wrong folder | The shared analyzer's ingest, OpenCV output, and ODM scripts still use repository `data/` paths internally. Use the default data layout for a new shared clip analysis, or use the isolated project's **Screen video** action. The seeded demo clip and YOLO detection explicitly use the demo directory. |
+| Recommendations missing after a pull | Rebuild the frontend with `npm.cmd --prefix frontend run build`, restart the backend, and confirm it uses the intended `GEOHEX_DATA_DIR`. Run the prepared demo seed in a fresh isolated directory to recreate the sample maintenance plan. |
 
 ### Field pilot acceptance criteria
 
@@ -201,7 +202,7 @@ IUCEE's published project report describes milestone reviews supported by user r
 
 | Runtime item | Location or setting |
 | --- | --- |
-| Server port and data root | `PORT` defaults to 4000. `GEOHEX_DATA_DIR` defaults to `data/`. The prepared demo uses port 4170 and an isolated database under `data/surveys/demo-runtime/`. |
+| Server port and data root | `PORT` defaults to 4000. `GEOHEX_DATA_DIR` defaults to `data/`. The prepared demo uses port 4170 and an isolated database under `data/prototype/demo-runtime/`. |
 | Python interpreters | `GEOHEX_PYTHON` overrides the interpreter used for processing. `GEOHEX_REPORT_PYTHON` can specify a separate interpreter for PDF export. |
 | Database and originals | `geohex.db` under the data root with survey evidence in `surveys/originals/` and previews in `surveys/jobs/`. |
 | Shared analyzer assets | `drone_videos/`, `drone_images/`, `orthomosaics/`, and `geojson/`. The active panorama is selected by `orthomosaics/metadata.json`. |

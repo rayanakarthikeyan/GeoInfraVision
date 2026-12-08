@@ -45,6 +45,12 @@ function budgetInput(value) {
   return Math.round(amount * 100);
 }
 
+function budgetWard(id) {
+  requireCondition(id == null || id === '' || getWards().some((ward) => ward.id === id),
+    'Select an available ward.');
+  return id || undefined;
+}
+
 function ownPacket(id, req) {
   const packet = db.prepare('SELECT * FROM maintenance_packets WHERE id=?').get(id);
   requireCondition(packet && (canManage(req) || packet.created_by === req.session.user_id), 'Packet not found.', 404);
@@ -140,9 +146,10 @@ function maintenanceRoutes({ requireAuth, pythonBin, pipelineDir }) {
     res.json({ ok: true });
   });
   router.post('/tickets/:id/merge', officerOnly, (req, res) => res.json(mergeTickets(Number(req.params.id), Number(req.body.into))));
-  router.post('/budget/plan', officerOnly, (req, res) => res.json(budgetPlan(budgetInput(req.body.amount), getDashboard().tickets)));
+  router.post('/budget/plan', officerOnly, (req, res) =>
+    res.json(budgetPlan(budgetInput(req.body.amount), getDashboard().tickets, budgetWard(req.body.ward))));
   router.post('/budget/approve', officerOnly, (req, res) =>
-    res.json(approveBudget(budgetInput(req.body.amount), req.session.display_name, req.body.expected)));
+    res.json(approveBudget(budgetInput(req.body.amount), req.session.display_name, req.body.expected, budgetWard(req.body.ward))));
 
   router.post('/tickets/:id/evidence', officerOnly, photoUpload, safeAsync(async (req, res) => {
     const sourceFile = req.file?.path;

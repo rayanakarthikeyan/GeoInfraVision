@@ -33,7 +33,20 @@ To check the server from a second PowerShell window, run the following command. 
 Invoke-RestMethod http://127.0.0.1:4000/api/health
 ```
 
-During frontend development, keep the backend running and use `npm.cmd --prefix frontend run dev` in a second terminal. Open the address Vite prints, normally [http://127.0.0.1:5173](http://127.0.0.1:5173). Rebuild the frontend after changes to serve the new version on port 4000.
+During frontend development, keep the backend running and use `npm.cmd --prefix frontend run dev` in a second terminal. Open the address Vite prints, normally [http://127.0.0.1:5173](http://127.0.0.1:5173).
+
+### Update an existing checkout
+
+Stop the local backend, pull `main`, then reinstall and rebuild before restarting. The server on port 4000 serves the built frontend from `frontend/dist`.
+
+```powershell
+git pull --ff-only origin main
+npm.cmd --prefix backend ci
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run build
+```
+
+For a review session, start the prepared demo below. Use `npm.cmd --prefix backend start` for an existing local database with your regular environment settings.
 
 ## Demo accounts
 
@@ -51,25 +64,27 @@ npm.cmd --prefix backend run seed:demo
 
 Use these shared credentials for local demos. Select **Sign out** before switching roles. Assign a project to `demo-operator` to populate its dashboard, then approve a survey to make the project visible to `demo-viewer`.
 
-### Run the prepared road survey demo
+### Run the prepared prototype demo
 
 From the repository root, use a separate local database and port for the demonstration.
 
 ```powershell
-$env:GEOHEX_DATA_DIR = Join-Path (Get-Location).Path 'data\surveys\demo-runtime'
+$env:GEOHEX_DATA_DIR = Join-Path (Get-Location).Path 'data\prototype\demo-runtime'
 $env:PORT = '4170'
-npm.cmd --prefix backend run seed:demo -- --survey
+npm.cmd --prefix backend run seed:demo -- --survey --maintenance
 npm.cmd --prefix frontend run build
 npm.cmd --prefix backend start
 ```
 
-Open [the prototype demo](http://127.0.0.1:4170), sign in as `demo-viewer`, and open **Demo · Sample locality road survey**.
+Open [the prototype demo](http://127.0.0.1:4170). To try budget recommendations, sign in as `demo-admin`, then open **Maintenance → Budget**. Select **Demo West Ward**, enter **2000**, and select **Preview repair plan**. The simulated ₹1,300 streetlight repair is recommended, ₹700 remains, and the ₹1,050 clean-up is deferred. The maintenance and citizen reporting screens support English, Telugu, and Hindi.
+
+To try the approved road survey reports, sign in as `demo-viewer` and open **Demo · Sample locality road survey**.
 
 1. In **Imagery & GIS**, switch between the two survey dates to see the sample road plans and mapped findings.
 2. In **History & requests**, compare the approved surveys. The simulated deficient share drops from 40% to 12% over the same 1,000 m of assessed road. In both visits, 200 m remains unassessed.
 3. In **AERIS & reports**, download the A4 PDF or CSV for the selected approved visit.
 
-The prepared road survey uses simulated maps and measurements. Sign in as `demo-admin` and open **Video analyzer** for the separate scene. **Upload Video** saves and analyzes each recording in its own folder under `analyzer_clips/` in the selected data directory. Use the **Drone clip** menu to switch between saved clips and the previous clip or live workspace. **Clip analysis** shows playback and sampled-frame detections. **Stitched Panorama** shows the panorama and reviewable overlays for the selected clip. Visit-specific uploads use **Screen video** from a draft survey. YOLO requires the checkpoints and packages described below.
+The prepared road survey uses simulated maps and measurements. Sign in as `demo-admin` and open **Video analyzer → Municipal Insights & Recommendations** to see illustrative follow-up suggestions from the bundled panorama without a local MP4. The original drone recordings are local. Import them with **Upload Video** on the other machine. The exact two reviewed source files retain their reviewed frontage overlays and timestamped notes after upload. Select either recording from the **Drone clip** menu. Visit-specific uploads use **Screen video** from a draft survey. YOLO requires the checkpoints and packages described below.
 
 PDF export uses the survey Python environment by default. Set `GEOHEX_REPORT_PYTHON` to an interpreter with ReportLab and Pillow if PDF generation uses a separate Python installation.
 
@@ -87,7 +102,7 @@ The named officer account can import ward GeoJSON and enter rates with a unit an
 
 In **Video analyzer**, choose a clip and select **Enhance and analyze**. The service writes a separate muted review copy at source dimensions and runs frame analysis on that copy. Switch between **Original** and **Enhanced** at the same point in the clip. In `models/`, `superres_epoch100-44c6958e.pth` enables neural detail processing on analysis frames with PyTorch. The enhancer verifies the model checksum and otherwise uses adaptive OpenCV restoration when the model or PyTorch is unavailable. The source video is retained. [Pretrained PyTorch super-resolution weights](https://s3.amazonaws.com/pytorch/test_data/export/superres_epoch100-44c6958e.pth)
 
-Load isolated maintenance examples with `node backend/seed-maintenance-demo.js` after setting the demo data directory as above. These samples use simulated wards, rates, and repair evidence. For real deployment, import official ward boundaries and rates and supply a locally validated `models/municipal_defects.pt` model covering the required defects. The default visual screening suggests possible potholes and waterlogging for review. Photo downloads for work orders use a coarse, whole-frame mask. Before/after verification is an officer decision.
+For an empty demo database, `npm.cmd --prefix backend run seed:demo -- --maintenance` loads the simulated wards, rates, tickets, and evidence. The seed detects existing maintenance records. To replay the prepared case after approving its tickets, use a fresh directory named `demo-runtime` under a different parent. For your own data, import official ward boundaries and rates, assign the issue a verified ground location, and record a measured quantity with a matching rate unit. Enable defect screening with a locally validated `models/municipal_defects.pt` checkpoint. Photo downloads for work orders use a coarse, whole-frame mask. Before/after verification is an officer decision.
 
 ## Survey workflow
 

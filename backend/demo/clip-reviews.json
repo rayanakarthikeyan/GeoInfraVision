@@ -1,0 +1,469 @@
+{
+  "44190f9101774732a535d9d79bd83e2cac193b1e7efd992318500d88e7b96b55": {
+    "sizeBytes": 8635850,
+    "review": {
+      "frame_size": [
+        1280,
+        720
+      ],
+      "series": [
+        [
+          {
+            "time_sec": 0.0,
+            "boxes": [
+              [
+                309,
+                297,
+                759,
+                700
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "time_sec": 3.44,
+            "boxes": [
+              [
+                235,
+                294,
+                746,
+                705
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "time_sec": 5.89,
+            "boxes": [
+              [
+                0,
+                332,
+                418,
+                675
+              ],
+              [
+                767,
+                0,
+                1278,
+                615
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "time_sec": 9.82,
+            "boxes": [
+              [
+                420,
+                30,
+                919,
+                633
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "time_sec": 11.78,
+            "boxes": [
+              [
+                388,
+                26,
+                910,
+                657
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "time_sec": 15.22,
+            "boxes": [
+              [
+                362,
+                28,
+                880,
+                650
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "time_sec": 16.2,
+            "boxes": [
+              [
+                347,
+                32,
+                865,
+                651
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "time_sec": 20.13,
+            "boxes": [
+              [
+                309,
+                36,
+                854,
+                658
+              ]
+            ]
+          }
+        ]
+      ]
+    },
+    "notes": {
+      "summary": "A closer oblique view of neighboring multi-storey building facades, overhead lines, and parts of the access lane.",
+      "observations": [
+        {
+          "time_sec": 0,
+          "label": "The left-hand building facade and several overhead lines are visible."
+        },
+        {
+          "time_sec": 6,
+          "label": "The pan reveals the adjoining building and a partially obscured lane."
+        },
+        {
+          "time_sec": 10,
+          "label": "The adjacent facade and small exposed sections near ground level are visible."
+        },
+        {
+          "time_sec": 17,
+          "label": "Another view of the facade and overhead lines from a similar angle."
+        }
+      ],
+      "limitations": "The lane is partly hidden by foreground roofs and buildings. Use this clip to document visible features and the wider clip for context."
+    }
+  },
+  "ce74979934fff35e8a963397b0fd34bcfd9fc944b12b98be31f007f5e95d9ab3": {
+    "sizeBytes": 13359581,
+    "review": {
+      "frame_size": [
+        848,
+        480
+      ],
+      "series": [
+        [
+          {
+            "time_sec": 8,
+            "boxes": [
+              [
+                0,
+                92,
+                274,
+                357
+              ],
+              [
+                264,
+                101,
+                469,
+                373
+              ],
+              [
+                468,
+                98,
+                666,
+                372
+              ],
+              [
+                663,
+                96,
+                824,
+                365
+              ]
+            ]
+          },
+          {
+            "time_sec": 12,
+            "boxes": [
+              [
+                0,
+                104,
+                267,
+                370
+              ],
+              [
+                260,
+                113,
+                462,
+                380
+              ],
+              [
+                461,
+                108,
+                651,
+                378
+              ],
+              [
+                650,
+                103,
+                814,
+                367
+              ]
+            ]
+          },
+          {
+            "time_sec": 16,
+            "boxes": [
+              [
+                0,
+                109,
+                266,
+                382
+              ],
+              [
+                265,
+                120,
+                465,
+                391
+              ],
+              [
+                464,
+                114,
+                650,
+                389
+              ],
+              [
+                649,
+                109,
+                810,
+                379
+              ]
+            ]
+          },
+          {
+            "time_sec": 19,
+            "boxes": [
+              [
+                0,
+                118,
+                247,
+                391
+              ],
+              [
+                244,
+                131,
+                443,
+                400
+              ],
+              [
+                442,
+                122,
+                625,
+                396
+              ],
+              [
+                623,
+                116,
+                786,
+                382
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "time_sec": 64,
+            "boxes": [
+              [
+                30,
+                113,
+                305,
+                400
+              ],
+              [
+                300,
+                119,
+                501,
+                403
+              ],
+              [
+                500,
+                115,
+                699,
+                397
+              ],
+              [
+                697,
+                108,
+                847,
+                391
+              ]
+            ]
+          },
+          {
+            "time_sec": 69.5,
+            "boxes": [
+              [
+                20,
+                150,
+                310,
+                454
+              ],
+              [
+                307,
+                163,
+                517,
+                453
+              ],
+              [
+                515,
+                161,
+                723,
+                451
+              ],
+              [
+                722,
+                157,
+                847,
+                437
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "time_sec": 26,
+            "boxes": [
+              [
+                0,
+                222,
+                320,
+                479
+              ],
+              [
+                406,
+                40,
+                538,
+                175
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "time_sec": 33,
+            "boxes": [
+              [
+                34,
+                42,
+                210,
+                198
+              ],
+              [
+                260,
+                0,
+                500,
+                258
+              ],
+              [
+                611,
+                201,
+                847,
+                479
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "time_sec": 39,
+            "boxes": [
+              [
+                151,
+                168,
+                563,
+                319
+              ],
+              [
+                627,
+                22,
+                797,
+                202
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "time_sec": 45,
+            "boxes": [
+              [
+                0,
+                172,
+                417,
+                312
+              ],
+              [
+                451,
+                24,
+                605,
+                176
+              ],
+              [
+                664,
+                0,
+                847,
+                294
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "time_sec": 51.5,
+            "boxes": [
+              [
+                299,
+                208,
+                847,
+                479
+              ]
+            ]
+          }
+        ]
+      ]
+    },
+    "notes": {
+      "summary": "A wider oblique view of building fronts, roadside trees, a side access lane, and an adjoining open area. The footage returns to the opening frontage near the end.",
+      "observations": [
+        {
+          "time_sec": 2,
+          "label": "Street-facing building entrances and a light-colored roadside surface are visible."
+        },
+        {
+          "label": "Four foreground facade groups are visible. Doorways, windows, and balconies belong to those groups.",
+          "time_sec": 16
+        },
+        {
+          "time_sec": 19,
+          "label": "The view opens to the right end of the building row and a side access lane."
+        },
+        {
+          "time_sec": 26,
+          "label": "Tall trees obscure parts of the street. Roofs and vegetation are easier to inspect from this angle."
+        },
+        {
+          "time_sec": 33,
+          "label": "Oblique view of a side lane, neighboring buildings, and overhead lines."
+        },
+        {
+          "time_sec": 45,
+          "label": "Open ground meets the access lane. Verify surface material and condition closer to ground level."
+        },
+        {
+          "time_sec": 59,
+          "label": "The camera returns to the opening frontage. These repeated views show the same visible structures."
+        }
+      ],
+      "limitations": "Visual screening only. The angle and occlusion limit road-condition assessment. Surveyed locations or field measurements are needed for widths, defect counts, and jurisdiction."
+    }
+  }
+}

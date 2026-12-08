@@ -102,7 +102,7 @@ function seedAnalyzerScene() {
   const hasVideo = sourceScene.image_file === 'ward_orthomosaic.png' &&
     typeof sourceVideo === 'string' && path.basename(sourceVideo) === sourceVideo &&
     fs.statSync(path.join(sourceVideoDir, sourceVideo), { throwIfNoEntry: false })?.isFile();
-  if (existing && !hasVideo) return;
+  if (existing && !hasVideo && existing.municipal_summary) return;
 
   fs.mkdirSync(directory, { recursive: true });
   const imageFile = 'demo-panorama.png';
@@ -110,6 +110,8 @@ function seedAnalyzerScene() {
   const panorama = {
     name: panoramaName, image_file: imageFile, crs: 'pixel',
     width: 1824, height: 707, bounds: [[0, 0], [707, 1824]], stitch_method: 'Sample OpenCV panorama',
+    ...(sourceScene.image_file === 'ward_orthomosaic.png' && sourceScene.municipal_summary
+      ? { municipal_summary: sourceScene.municipal_summary, sample_panorama: true } : {}),
   };
 
   let scene = panorama;
