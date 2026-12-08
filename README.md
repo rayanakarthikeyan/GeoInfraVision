@@ -4,6 +4,8 @@ GeoInfraVision is an offline survey workspace for municipal infrastructure teams
 
 The project overview covers the problem statement, survey workflow, and how the app supports municipal decisions. [Project overview](docs/PROJECT_OVERVIEW.md)
 
+The IASF handover traces IUCEE Theme 5 expectations to the prototype, documents the technical implementation, and gives the team a demo runbook and field validation plan. [IASF technical implementation and handover](docs/IASF_TECHNICAL_HANDOVER.md)
+
 ## Local setup on Windows
 
 Install Git, Node.js with npm, and Python 3.10 or newer. The build has been verified with Node 20.20.0. The first install needs access to the npm and Python package registries. Once installed, the survey workflow runs on localhost.
