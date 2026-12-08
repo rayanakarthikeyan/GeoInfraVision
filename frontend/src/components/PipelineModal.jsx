@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Cpu, Layers, Radio, Upload, Video, X } from 'lucide-react';
 
-export default function PipelineModal({ token, orthomosaic, initialTab = 'video', onClose, onRefreshData }) {
+export default function PipelineModal({ token, orthomosaic, clipQuery, initialTab = 'video', onClose, onRefreshData, onClipSaved }) {
   const [tab, setTab] = useState(initialTab); // 'video' | 'live' | 'pipeline'
 
   // Tab 1: Video Upload
@@ -201,7 +201,7 @@ export default function PipelineModal({ token, orthomosaic, initialTab = 'video'
                   ctx.fillRect(b.x * sx, Math.max(0, b.y * sy - 16), 72, 16);
                   ctx.fillStyle = '#fff';
                   ctx.font = 'bold 10px sans-serif';
-                  ctx.fillText(`${b.id} ~${b.floors || 1}F`, b.x * sx + 4, Math.max(12, b.y * sy - 4));
+                  ctx.fillText(b.id, b.x * sx + 4, Math.max(12, b.y * sy - 4));
                 }
               }
             }
@@ -230,7 +230,7 @@ export default function PipelineModal({ token, orthomosaic, initialTab = 'video'
       });
       const data = await res.json();
       setUploadResult(data);
-      onRefreshData();
+      if (res.ok && data.clipId) onClipSaved(data.clipId);
       const vids = await fetch('/api/drone/videos', {
         headers: { Authorization: `Bearer ${token}` },
       }).then((r) => r.json());
@@ -348,7 +348,7 @@ export default function PipelineModal({ token, orthomosaic, initialTab = 'video'
     setRunning(step);
     setOutput('');
     try {
-      const res = await fetch('/api/pipeline/run', {
+      const res = await fetch(`/api/pipeline/run${clipQuery}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -673,8 +673,7 @@ export default function PipelineModal({ token, orthomosaic, initialTab = 'video'
             {connected && liveAnalysis?.municipal_summary && (
               <div className="panel-section" style={{ marginTop: 10, fontSize: 12 }}>
                 <strong>Live Drone Detections:</strong>{' '}
-                {liveAnalysis.municipal_summary.building_count} Buildings (Max{' '}
-                {liveAnalysis.municipal_summary.max_floors}F) | Road:{' '}
+                {liveAnalysis.municipal_summary.building_count} structure candidates | Road:{' '}
                 {liveAnalysis.municipal_summary.road_type} | Wires:{' '}
                 {liveAnalysis.municipal_summary.electrical_wires_available ? 'Yes' : 'No'} | Veg:{' '}
                 {liveAnalysis.municipal_summary.vegetation_pct}% | Water:{' '}
@@ -687,28 +686,44 @@ export default function PipelineModal({ token, orthomosaic, initialTab = 'video'
         {tab === 'pipeline' && (
           <div>
             <p>
-              Run local OpenCV Panorama Stitching &amp; Structure/Path Detection on the extracted
-              keyframes in <code>data/drone_images/</code>, or invoke WebODM Docker.
+              Stitch the extracted keyframes into a panorama, then run YOLOv8 on the active image
+              to map road surfaces and buildings.
             </p>
             <div className="panel-section" style={{ marginBottom: 12, fontSize: 13 }}>
               <strong>Keyframes Ready:</strong> {orthomosaic?.droneImageCount ?? 0} files
               <br />
               <strong>Active Scene:</strong> {orthomosaic?.metadata?.name || 'None'}
+              {orthomosaic?.detectionEngine === 'ultralytics-yolov8' && (
+                <><br /><strong>Map detections:</strong> YOLOv8</>
+              )}
             </div>
 
             <div className="action-row">
+              {orthomosaic?.videoUrl && (
+                <button className="btn-secondary" onClick={() => runStep('timeline')} disabled={running !== null}>
+                  {running === 'timeline' ? 'Rebuilding clip analysis…' : 'Rebuild clip analysis'}
+                </button>
+              )}
               <button
                 className="btn-primary"
                 onClick={() => runStep('analyze')}
-                disabled={running !== null}
+                disabled={running !== null || Boolean(clipQuery)}
               >
                 <Cpu size={15} />
                 {running === 'analyze' ? 'Stitching & Detecting...' : 'Stitch & Detect (OpenCV)'}
               </button>
               <button
+                className="btn-primary"
+                onClick={() => runStep('detect')}
+                disabled={running !== null || !orthomosaic?.imageUrl}
+              >
+                <Cpu size={15} />
+                {running === 'detect' ? 'Running YOLOv8...' : 'Detect Roads & Buildings (YOLOv8)'}
+              </button>
+              <button
                 className="btn-secondary"
                 onClick={() => runStep('odm')}
-                disabled={running !== null}
+                disabled={running !== null || Boolean(clipQuery)}
               >
                 <Layers size={15} />
                 {running === 'odm' ? 'Running WebODM...' : 'Run WebODM (Docker)'}

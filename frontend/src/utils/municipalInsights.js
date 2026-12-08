@@ -5,14 +5,9 @@
 export function buildMunicipalInsights(meta, timelineSamples = []) {
   const base = meta?.municipal_summary || {};
 
-  // Aggregate across timeline samples if available for stronger video-wide accuracy
   const hasTimeline = timelineSamples.length > 0;
-  const maxBuildings = hasTimeline
-    ? Math.max(...timelineSamples.map((s) => s.municipal_summary?.building_count || 0))
-    : base.building_count || 0;
-  const maxFloors = hasTimeline
-    ? Math.max(...timelineSamples.map((s) => s.municipal_summary?.max_floors || 0))
-    : base.max_floors || 0;
+  const reviewedMax = timelineSamples.reduce((max, sample) => sample.building_source === 'reviewed_frontage'
+    ? Math.max(max, sample.buildings?.length || 0) : max, 0);
 
   const roadSamples = timelineSamples.filter((s) => s.municipal_summary?.road_available);
   const roadAvailable = hasTimeline ? roadSamples.length > 0 : Boolean(base.road_available);
@@ -41,25 +36,14 @@ export function buildMunicipalInsights(meta, timelineSamples = []) {
 
   const insights = [];
 
-  // 1. Buildings & Floors
-  if (maxBuildings > 0) {
-    insights.push({
-      category: 'Buildings & Structures',
-      priority: maxFloors >= 3 ? 'Medium' : 'Info',
-      finding: `Up to ${maxBuildings} building(s) observed in this stretch (tallest ~${maxFloors} floor${maxFloors === 1 ? '' : 's'}).`,
-      suggestion:
-        maxFloors >= 3
-          ? 'Verify building plan sanctions, setback compliance, and fire-safety access for multi-story structures.'
-          : 'Cross-check property tax records and verify structural permits against municipal records.',
-    });
-  } else {
-    insights.push({
-      category: 'Buildings & Structures',
-      priority: 'Info',
-      finding: 'No major multi-story buildings detected in this survey stretch.',
-      suggestion: 'No immediate building-inspection action required.',
-    });
-  }
+  insights.push({
+    category: 'Buildings & Structures',
+    priority: 'Info',
+    finding: reviewedMax
+      ? `Up to ${reviewedMax} foreground frontage groups are visible in one reviewed frame.`
+      : 'Automatic structure candidates are available for frame-by-frame review.',
+    suggestion: 'Use surveyed footprints or a verified building register for site totals, parcel boundaries, and floor counts.',
+  });
 
   // 2. Roads & Condition
   if (roadAvailable) {

@@ -348,6 +348,6 @@ function getProjectDetail(project, session) {
 
 module.exports = {
   CATEGORIES, CHECKLIST, SurveyError, getProject, getProjectDetail, getProjects, getVisit, logActivity,
-  mediaView, now, readBoundary, readBounds, readNumber, readPlan, readRoad, readText,
+  mediaView, now, pointInBoundary, readBoundary, readBounds, readNumber, readPlan, readRoad, readText,
   requireCondition, requireEditable, visitDetail,
 };

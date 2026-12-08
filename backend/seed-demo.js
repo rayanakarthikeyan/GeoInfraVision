@@ -23,8 +23,14 @@ const seed = db.transaction(() => demoAccounts.map((account) => {
 
 try {
   console.table(seed.immediate());
+  if (process.argv.includes('--survey')) {
+    const { seedAnalyzerScene, seedDemoSurvey } = require('./seed-demo-survey');
+    const id = seedDemoSurvey();
+    seedAnalyzerScene();
+    console.log(`Demo road survey ready (project ${id}).`);
+  }
 } catch (error) {
-  console.error(`Could not seed demo accounts. ${error.message}`);
+  console.error(`Could not prepare the demo. ${error.message}`);
   process.exitCode = 1;
 } finally {
   db.close();

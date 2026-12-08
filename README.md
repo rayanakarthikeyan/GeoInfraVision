@@ -17,7 +17,7 @@ git clone https://github.com/rayanakarthikeyan/GeoInfraVision.git
 Set-Location GeoInfraVision
 
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install opencv-python-headless numpy
+.\.venv\Scripts\python.exe -m pip install opencv-python numpy reportlab
 
 npm.cmd --prefix backend ci
 npm.cmd --prefix frontend ci
@@ -51,6 +51,44 @@ npm.cmd --prefix backend run seed:demo
 
 Use these shared credentials for local demos. Select **Sign out** before switching roles. Assign a project to `demo-operator` to populate its dashboard, then approve a survey to make the project visible to `demo-viewer`.
 
+### Run the prepared road survey demo
+
+From the repository root, use a separate local database and port for the demonstration.
+
+```powershell
+$env:GEOHEX_DATA_DIR = Join-Path (Get-Location).Path 'data\surveys\demo-runtime'
+$env:PORT = '4170'
+npm.cmd --prefix backend run seed:demo -- --survey
+npm.cmd --prefix frontend run build
+npm.cmd --prefix backend start
+```
+
+Open [the prototype demo](http://127.0.0.1:4170), sign in as `demo-viewer`, and open **Demo · Sample locality road survey**.
+
+1. In **Imagery & GIS**, switch between the two survey dates to see the sample road plans and mapped findings.
+2. In **History & requests**, compare the approved surveys. The simulated deficient share drops from 40% to 12% over the same 1,000 m of assessed road. In both visits, 200 m remains unassessed.
+3. In **AERIS & reports**, download the A4 PDF or CSV for the selected approved visit.
+
+The prepared road survey uses simulated maps and measurements. Sign in as `demo-admin` and open **Video analyzer** for the separate scene. **Upload Video** saves and analyzes each recording in its own folder under `analyzer_clips/` in the selected data directory. Use the **Drone clip** menu to switch between saved clips and the previous clip or live workspace. **Clip analysis** shows playback and sampled-frame detections. **Stitched Panorama** shows the panorama and reviewable overlays for the selected clip. Visit-specific uploads use **Screen video** from a draft survey. YOLO requires the checkpoints and packages described below.
+
+PDF export uses the survey Python environment by default. Set `GEOHEX_REPORT_PYTHON` to an interpreter with ReportLab and Pillow if PDF generation uses a separate Python installation.
+
+### Municipal maintenance and video enhancement
+
+Sign in with a named administrator or operator account and open **Maintenance**. An operator can process a video with an optional CSV GPS log using columns `time_sec,latitude,longitude`. Aircraft GPS annotates sampled frames. Locate issues on the ground separately. Exported packets contain compressed, privacy-masked keyframes and candidate metadata. Import a packet through **Transfer a masked packet**. The browser keeps queued imports locally and retries when the receiving service is reachable.
+
+For an offline command-line packet on an operator laptop:
+
+```powershell
+.\.venv\Scripts\python.exe pipeline/maintenance_media.py edge 'flight.mp4' --gps 'flight-gps.csv' --output 'flight-packet.json'
+```
+
+The named officer account can import ward GeoJSON and enter rates with a unit and reference, verify issues, preview and approve a repair budget, and download work orders after a before photo is attached. Verified-location reports of the same type within 2 m merge into one ticket. Verified tickets can be linked to citizen reports within 10 m. A before/after photo pair and officer confirmation are required to mark a repair **Verified fixed**. The logged-out sign-in page links to the citizen report form.
+
+In **Video analyzer**, choose a clip and select **Enhance and analyze**. The service writes a separate muted review copy at source dimensions and runs frame analysis on that copy. Switch between **Original** and **Enhanced** at the same point in the clip. In `models/`, `superres_epoch100-44c6958e.pth` enables neural detail processing on analysis frames with PyTorch. The enhancer verifies the model checksum and otherwise uses adaptive OpenCV restoration when the model or PyTorch is unavailable. The source video is retained. [Pretrained PyTorch super-resolution weights](https://s3.amazonaws.com/pytorch/test_data/export/superres_epoch100-44c6958e.pth)
+
+Load isolated maintenance examples with `node backend/seed-maintenance-demo.js` after setting the demo data directory as above. These samples use simulated wards, rates, and repair evidence. For real deployment, import official ward boundaries and rates and supply a locally validated `models/municipal_defects.pt` model covering the required defects. The default visual screening suggests possible potholes and waterlogging for review. Photo downloads for work orders use a coarse, whole-frame mask. Before/after verification is an officer decision.
+
 ## Survey workflow
 
 ### 1. Set up the project as Super Admin
@@ -70,7 +108,7 @@ Use these shared credentials for local demos. Select **Sign out** before switchi
 
 ### 3. Verify and publish the survey
 
-As Super Admin, open the submitted survey and select **AERIS & reports**. Review the evidence and accept or reject each pending finding with verification notes. **Approve survey** makes the imagery, accepted findings, and CSV report available to Municipal Viewers. **Request changes** sends the survey back to the operator with your notes.
+As Super Admin, open the submitted survey and select **AERIS & reports**. Review the evidence and accept or reject each pending finding with verification notes. **Approve survey** makes the imagery, accepted findings, and PDF and CSV reports available to Municipal Viewers. **Request changes** sends the survey back to the operator with your notes.
 
 ### 4. View results and schedule a follow-up
 
@@ -87,7 +125,25 @@ Super Admins can open **Video analyzer** for the shared video, panorama, and det
 ```powershell
 # OpenDroneMap stitching requires Docker and the opendronemap/odm image.
 .\.venv\Scripts\python.exe pipeline/odm_stitch.py
-
-# Local model inference requires an installed YOLO or Grounding DINO setup.
-.\.venv\Scripts\python.exe pipeline/ai_detect.py --model auto
 ```
+
+### Local YOLOv8 road and building detection
+
+Install the detector and download the two checkpoints once from the repository root.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r pipeline/requirements-yolo.txt
+.\.venv\Scripts\python.exe pipeline/download_yolo_weights.py
+```
+
+The default pair uses a road-surface YOLOv8n model trained on road images and a building YOLOv8n model trained on satellite imagery. Both make segmentation predictions. Review the outlines when the camera angle or surface differs from the training imagery. [Road model](https://github.com/martinkenas/Road-Segmentation-for-type-wetness-and-roughness) · [Building model](https://huggingface.co/keremberke/yolov8n-building-segmentation)
+
+As Super Admin, open **Video analyzer → Stitch & Detect → Detect Roads & Buildings (YOLOv8)**. Run it again when you prepare a new scene. The command below runs the same detector on the image selected by `data/orthomosaics/metadata.json`.
+
+```powershell
+.\.venv\Scripts\python.exe pipeline/ai_detect.py --json-status
+```
+
+Inference runs locally on the CPU by default. The map and reviewed GeoJSON export use the new road-surface and building polygons for that image, including an empty layer when the model finds nothing. The detector accepts pixel panoramas and north-up Web Mercator images with bounds recorded in WGS84 degrees. Panorama shapes show approximate locations in image coordinates.
+
+To use a custom YOLOv8 segmentation model trained on both classes, save it as `models/yolov8_infra.pt` with classes named `road` and `building`. It takes precedence over the two downloaded checkpoints.

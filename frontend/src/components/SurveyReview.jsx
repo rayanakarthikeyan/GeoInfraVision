@@ -82,7 +82,8 @@ export function Verification({ visit, viewer, admin, editable, busy, request, pe
           )}
           {visit.status === 'approved' && (
             <div className="survey-actions">
-              <a className="survey-button survey-button-primary" href={`/api/surveys${path}/report.csv`}><Download size={16} /> Download survey report</a>
+              <a className="survey-button survey-button-primary" href={`/api/surveys${path}/report.pdf`}><Download size={16} /> Download PDF</a>
+              <a className="survey-button" href={`/api/surveys${path}/report.csv`}>Download CSV</a>
             </div>
           )}
         </section>
@@ -160,7 +161,14 @@ function SurveyComparison({ visits, request }) {
     ['Assessed road (m)', (survey) => formatNumber(survey.road?.assessed_m)],
     ['Deficient road (m)', (survey) => formatNumber(survey.road?.deficient_m)],
     ['Deficient share of assessed road', (survey) => percent(survey.road?.deficiency_pct)],
+    ['Unassessed road (m)', (survey) => formatNumber(survey.road?.unassessed_m)],
+    ['Measurement source', (survey) => survey.road?.source || '—'],
+    ['Mapped imagery', (survey) => {
+      const image = survey.media.find(({ kind }) => kind === 'orthomosaic');
+      return image ? <a className="survey-evidence-link" href={image.url} target="_blank" rel="noreferrer">{image.name}</a> : '—';
+    }],
   ];
+  const change = comparison?.every(({ road }) => road) ? comparison[1].road.deficiency_pct - comparison[0].road.deficiency_pct : null;
   const options = visits.map((visit) => <option key={visit.id} value={visit.id}>Survey {visit.id} · {visit.captured_on}</option>);
   return (
     <section className="survey-surface">
@@ -179,7 +187,8 @@ function SurveyComparison({ visits, request }) {
               <tr key={label}><th scope="row">{label}</th>{comparison.map((survey) => <td key={survey.id}>{value(survey)}</td>)}</tr>
             ))}</tbody>
           </table>
-          <p className="survey-caption">Each percentage uses the road length assessed during that survey.</p>
+          {change != null && <p><strong>Change in assessed deficiency</strong> {change > 0 ? '+' : ''}{formatNumber(change)} percentage points</p>}
+          <p className="survey-caption">Use the same road segments and measurement criteria to interpret change between visits.</p>
         </div>
       )}
     </section>

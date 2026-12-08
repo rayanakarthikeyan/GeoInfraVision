@@ -3,15 +3,17 @@ const cors = require('cors');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const { createHash, randomUUID } = require('crypto');
 const { spawn } = require('child_process');
 const { db, DATA_DIR, findUser, verifyPassword, createSession, getSession, deleteSession } = require('./db');
 const { surveyRoutes } = require('./survey-routes');
+const { getClip, listClips, saveClip, scenePaths } = require('./analyzer-clips');
+const { maintenanceRoutes } = require('./maintenance-routes');
 
 const app = express();
 const PORT = process.env.PORT || 4000;
 
 const ROOT_DIR = path.join(__dirname, '..');
-const GEOJSON_DIR = path.join(DATA_DIR, 'geojson');
 const ORTHO_DIR = path.join(DATA_DIR, 'orthomosaics');
 const DRONE_DIR = path.join(DATA_DIR, 'drone_images');
 const VIDEO_DIR = path.join(DATA_DIR, 'drone_videos');
@@ -29,7 +31,7 @@ const videoStorage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, VIDEO_DIR),
   filename: (_req, file, cb) => {
     const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
-    cb(null, `${Date.now()}_${safeName}`);
+    cb(null, `${randomUUID()}_${safeName.slice(-160)}`);
   },
 });
 
@@ -116,40 +118,135 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
 });
 
 app.use('/api/surveys', surveyRoutes({ requireAuth, pythonBin: PYTHON_BIN, pipelineDir: PIPELINE_DIR }));
+app.use('/api/maintenance', maintenanceRoutes({ requireAuth, pythonBin: PYTHON_BIN, pipelineDir: PIPELINE_DIR }));
 
 // The older analyzer operates on shared local files accessible to the administrator.
 app.use('/orthomosaics', requireAuth, requireAdmin, express.static(ORTHO_DIR, { fallthrough: false }));
 app.use('/videos', requireAuth, requireAdmin, express.static(VIDEO_DIR, { fallthrough: false }));
 app.use('/api', requireAuth, requireAdmin);
 
-app.get('/api/orthomosaic', requireAuth, (_req, res) => {
-  const metaPath = path.join(ORTHO_DIR, 'metadata.json');
+const liveScene = scenePaths(DATA_DIR);
+
+app.use('/api', (req, res, next) => {
+  req.analyzerScene = req.query.clip === undefined ? liveScene : getClip(req.query.clip);
+  if (!req.analyzerScene) return res.status(404).json({ error: 'Drone clip not found.' });
+  next();
+});
+
+app.get('/api/analyzer/clips', (_req, res) => res.json({ clips: listClips() }));
+
+function readEnhancement(scene, source) {
+  try {
+    const info = JSON.parse(fs.readFileSync(path.join(scene.dir, 'enhancement.json'), 'utf8'));
+    if (info.source !== source ||
+      !/^enhanced-[a-f0-9]{32}\.(?:mp4|webm)$/.test(info.video) ||
+      !/^enhanced-[a-f0-9]{32}\.json$/.test(info.timeline) ||
+      !fs.existsSync(path.join(scene.dir, info.video)) ||
+      !fs.existsSync(path.join(scene.dir, info.timeline))) return null;
+    return info;
+  } catch { return null; }
+}
+
+function sceneVideoName(scene) {
+  try { return JSON.parse(fs.readFileSync(path.join(scene.orthoDir, 'metadata.json'), 'utf8')).video_file; } catch { return null; }
+}
+
+app.get('/api/analyzer/enhanced/:filename', (req, res, next) => {
+  const scene = req.analyzerScene;
+  const info = readEnhancement(scene, sceneVideoName(scene));
+  if (!info || info.video !== req.params.filename) return res.status(404).json({ error: 'Enhanced video not found.' });
+  res.set('Cache-Control', 'private, no-store');
+  res.sendFile(info.video, { root: scene.dir }, (error) => { if (error) next(error); });
+});
+
+app.get('/api/analyzer/clips/:id/:asset/:filename', (req, res, next) => {
+  const clip = getClip(req.params.id);
+  const { asset, filename } = req.params;
+  const dir = asset === 'video' ? clip?.videoDir : asset === 'image' ? clip?.orthoDir : null;
+  const allowed = asset === 'video' ? /\.(mp4|mov|avi|mkv|webm)$/i : /\.(png|jpe?g)$/i;
+  if (!dir || path.basename(filename) !== filename || !allowed.test(filename)) {
+    return res.status(404).json({ error: 'Clip asset not found.' });
+  }
+  res.sendFile(filename, { root: dir, dotfiles: 'deny' }, (error) => {
+    if (error) next(error);
+  });
+});
+
+function sha256(data) {
+  return createHash('sha256').update(data).digest('hex');
+}
+
+let imageFingerprint;
+function activeYoloDetections(scene, metadataBytes, metadata) {
+  try {
+    const result = JSON.parse(fs.readFileSync(path.join(scene.layerDir, 'yolov8_detections.json'), 'utf-8'));
+    if (!metadataBytes) {
+      metadataBytes = fs.readFileSync(path.join(scene.orthoDir, 'metadata.json'));
+      metadata = JSON.parse(metadataBytes);
+    }
+    const imageName = metadata?.image_file;
+    if (result.engine !== 'ultralytics-yolov8' || result.metadata_sha256 !== sha256(metadataBytes) ||
+        typeof imageName !== 'string' || path.basename(imageName) !== imageName ||
+        !['roads', 'buildings'].every((layer) => result.layers?.[layer]?.type === 'FeatureCollection' &&
+          Array.isArray(result.layers[layer].features))) {
+      return null;
+    }
+
+    const imagePath = path.join(scene.orthoDir, imageName);
+    const { ino, size, mtimeNs, ctimeNs } = fs.statSync(imagePath, { bigint: true });
+    const key = `${imagePath}:${ino}:${size}:${mtimeNs}:${ctimeNs}`;
+    if (imageFingerprint?.key !== key) {
+      imageFingerprint = { key, hash: sha256(fs.readFileSync(imagePath)) };
+    }
+    return result.image_sha256 === imageFingerprint.hash ? result : null;
+  } catch {
+    return null;
+  }
+}
+
+app.get('/api/orthomosaic', requireAuth, (req, res) => {
+  const scene = req.analyzerScene;
+  const metaPath = path.join(scene.orthoDir, 'metadata.json');
   let metadata = null;
+  let metadataBytes;
   if (fs.existsSync(metaPath)) {
     try {
-      metadata = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
+      metadataBytes = fs.readFileSync(metaPath);
+      metadata = JSON.parse(metadataBytes);
     } catch {
       return res.status(422).json({ error: 'Corrupted orthomosaic metadata.json file.' });
     }
   }
   let droneImages = [];
-  if (fs.existsSync(DRONE_DIR)) {
-    droneImages = fs.readdirSync(DRONE_DIR).filter((f) => /\.(jpe?g|png|tif?f)$/i.test(f));
+  if (fs.existsSync(scene.imageDir)) {
+    droneImages = fs.readdirSync(scene.imageDir).filter((f) => /\.(jpe?g|png|tif?f)$/i.test(f));
   }
   const videoFile = metadata?.video_file;
   const videoAvailable = typeof videoFile === 'string' && path.basename(videoFile) === videoFile &&
-    fs.statSync(path.join(VIDEO_DIR, videoFile), { throwIfNoEntry: false })?.isFile();
+    fs.statSync(path.join(scene.videoDir, videoFile), { throwIfNoEntry: false })?.isFile();
+  const detections = metadata && activeYoloDetections(scene, metadataBytes, metadata);
+  const enhancement = videoAvailable && readEnhancement(scene, videoFile);
+  const assetPath = scene.id && `/api/analyzer/clips/${scene.id}`;
+  let analysisNotes = null;
+  try { analysisNotes = JSON.parse(fs.readFileSync(path.join(scene.dir, 'analysis_notes.json'), 'utf8')); } catch {}
   res.json({
     metadata,
-    imageUrl: metadata ? `/orthomosaics/${metadata.image_file}` : null,
-    videoUrl: videoAvailable ? `/videos/${encodeURIComponent(videoFile)}` : null,
+    analysisNotes,
+    enhancement: enhancement ? {
+      ...enhancement, url: `/api/analyzer/enhanced/${enhancement.video}${scene.id ? '?clip=' + scene.id : ''}`,
+    } : null,
+    detectionEngine: detections?.engine ?? null,
+    imageUrl: metadata ? `${assetPath ? assetPath + '/image' : '/orthomosaics'}/${encodeURIComponent(metadata.image_file)}` : null,
+    videoUrl: videoAvailable ? `${assetPath ? assetPath + '/video' : '/videos'}/${encodeURIComponent(videoFile)}` : null,
     droneImageCount: droneImages.length,
     droneImages: droneImages.slice(0, 20),
   });
 });
 
-app.get('/api/video/timeline', requireAuth, (_req, res) => {
-  const tlPath = path.join(GEOJSON_DIR, 'video_timeline.json');
+app.get('/api/video/timeline', requireAuth, (req, res) => {
+  const scene = req.analyzerScene;
+  const enhanced = req.query.variant === 'enhanced' && readEnhancement(scene, sceneVideoName(scene));
+  const tlPath = enhanced ? path.join(scene.dir, enhanced.timeline) : path.join(scene.layerDir, 'video_timeline.json');
   if (!fs.existsSync(tlPath)) {
     return res.json({ duration_sec: 0, width: 0, height: 0, samples: [] });
   }
@@ -160,11 +257,15 @@ app.get('/api/video/timeline', requireAuth, (_req, res) => {
   }
 });
 
-function readGeoJsonSafe(layer) {
+function readGeoJsonSafe(layer, scene) {
   if (!ALLOWED_LAYERS.has(layer)) {
     return { error: `Unknown layer '${layer}'.`, status: 400 };
   }
-  const filePath = path.join(GEOJSON_DIR, `${layer}.geojson`);
+  if (layer === 'roads' || layer === 'buildings') {
+    const detections = activeYoloDetections(scene);
+    if (detections) return { data: detections.layers[layer], status: 200 };
+  }
+  const filePath = path.join(scene.layerDir, `${layer}.geojson`);
   if (!fs.existsSync(filePath)) {
     return {
       error: `Missing GeoJSON file: data/geojson/${layer}.geojson. Run AI detection or generate demo data.`,
@@ -189,11 +290,11 @@ function readGeoJsonSafe(layer) {
   }
 }
 
-function applyReviewsToLayer(layer, fc) {
+function applyReviewsToLayer(layer, fc, clipId) {
   if (layer !== 'buildings' && layer !== 'roads') return fc;
   const rows = db
-    .prepare('SELECT feature_id, feature_type, decision, ward_id, geometry_json, notes, created_at FROM review_logs ORDER BY id ASC')
-    .all();
+    .prepare('SELECT feature_id, feature_type, decision, ward_id, geometry_json, notes, created_at FROM review_logs WHERE clip_id IS ? ORDER BY id ASC')
+    .all(clipId);
 
   const latestByFeature = new Map();
   const manualBuildings = [];
@@ -252,18 +353,18 @@ function applyReviewsToLayer(layer, fc) {
 
 app.get('/api/geojson/:layer', requireAuth, (req, res) => {
   const { layer } = req.params;
-  const result = readGeoJsonSafe(layer);
+  const result = readGeoJsonSafe(layer, req.analyzerScene);
   if (result.error) {
     return res.status(result.status).json({ error: result.error, layer });
   }
-  const merged = applyReviewsToLayer(layer, result.data);
+  const merged = applyReviewsToLayer(layer, result.data, req.analyzerScene.id);
   res.json(merged);
 });
 
-app.get('/api/reviews', requireAuth, (_req, res) => {
+app.get('/api/reviews', requireAuth, (req, res) => {
   const logs = db
-    .prepare('SELECT id, feature_id, feature_type, decision, ward_id, notes, reviewer, created_at FROM review_logs ORDER BY id DESC LIMIT 200')
-    .all();
+    .prepare('SELECT id, feature_id, feature_type, decision, ward_id, notes, reviewer, created_at FROM review_logs WHERE clip_id IS ? ORDER BY id DESC LIMIT 200')
+    .all(req.analyzerScene.id);
   res.json({ logs });
 });
 
@@ -274,8 +375,8 @@ app.post('/api/reviews', requireAuth, (req, res) => {
   }
   const createdAt = new Date().toISOString();
   const stmt = db.prepare(
-    `INSERT INTO review_logs (feature_id, feature_type, decision, ward_id, geometry_json, notes, reviewer, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO review_logs (feature_id, feature_type, decision, ward_id, geometry_json, notes, reviewer, created_at, clip_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const info = stmt.run(
     String(feature_id),
@@ -285,7 +386,8 @@ app.post('/api/reviews', requireAuth, (req, res) => {
     geometry ? JSON.stringify(geometry) : null,
     notes ? String(notes) : '',
     req.session.role,
-    createdAt
+    createdAt,
+    req.analyzerScene.id
   );
   res.status(201).json({
     id: info.lastInsertRowid,
@@ -297,12 +399,13 @@ app.post('/api/reviews', requireAuth, (req, res) => {
   });
 });
 
-app.get('/api/export/geojson', requireAuth, (_req, res) => {
-  const roadsRes = readGeoJsonSafe('roads');
-  const bldgsRes = readGeoJsonSafe('buildings');
+app.get('/api/export/geojson', requireAuth, (req, res) => {
+  const scene = req.analyzerScene;
+  const roadsRes = readGeoJsonSafe('roads', scene);
+  const bldgsRes = readGeoJsonSafe('buildings', scene);
   const features = [];
   if (!roadsRes.error) {
-    const mergedRoads = applyReviewsToLayer('roads', roadsRes.data);
+    const mergedRoads = applyReviewsToLayer('roads', roadsRes.data, scene.id);
     for (const f of mergedRoads.features) {
       if (f.properties?.review_status !== 'rejected') {
         features.push({ ...f, properties: { ...f.properties, layer: 'road' } });
@@ -310,7 +413,7 @@ app.get('/api/export/geojson', requireAuth, (_req, res) => {
     }
   }
   if (!bldgsRes.error) {
-    const mergedBldgs = applyReviewsToLayer('buildings', bldgsRes.data);
+    const mergedBldgs = applyReviewsToLayer('buildings', bldgsRes.data, scene.id);
     for (const f of mergedBldgs.features) {
       if (f.properties?.review_status !== 'rejected') {
         features.push({ ...f, properties: { ...f.properties, layer: 'building' } });
@@ -328,28 +431,63 @@ app.get('/api/export/geojson', requireAuth, (_req, res) => {
   res.send(JSON.stringify(payload, null, 2));
 });
 
+const enhancing = new Set();
 app.post('/api/pipeline/run', requireAuth, (req, res) => {
   const { step } = req.body || {};
+  const scene = req.analyzerScene;
+  if (scene.id && !['detect', 'timeline', 'enhance'].includes(step)) {
+    return res.status(400).json({ error: 'Saved clips already have a panorama. Select the live workspace for live-frame stitching or ODM.' });
+  }
   const scriptMap = {
     odm: path.join(PIPELINE_DIR, 'odm_stitch.py'),
     detect: path.join(PIPELINE_DIR, 'ai_detect.py'),
     analyze: path.join(PIPELINE_DIR, 'video_analyze.py'),
+    timeline: path.join(PIPELINE_DIR, 'video_analyze.py'),
+    enhance: path.join(PIPELINE_DIR, 'video_enhance.py'),
   };
-  const scriptPath = scriptMap[step];
+  const scriptPath = Object.hasOwn(scriptMap, step) && scriptMap[step];
   if (!scriptPath || !fs.existsSync(scriptPath)) {
-    return res.status(400).json({ error: 'Invalid pipeline step. Use "odm", "detect", or "analyze".' });
+    return res.status(400).json({ error: 'Invalid pipeline step.' });
   }
 
   const args = step === 'analyze' ? [scriptPath, '--source', 'Live Drone Capture'] : [scriptPath, '--json-status'];
+  if (step === 'detect' || step === 'analyze') args.push('--data-dir', scene.dir);
+  if (step === 'timeline' || step === 'enhance') {
+    const filename = sceneVideoName(scene);
+    if (typeof filename !== 'string' || path.basename(filename) !== filename ||
+        !fs.statSync(path.join(scene.videoDir, filename), { throwIfNoEntry: false })?.isFile()) {
+      return res.status(404).json({ error: 'The original clip is unavailable.' });
+    }
+    args.splice(1, 1, '--video', path.join(scene.videoDir, filename), '--data-dir', scene.dir);
+    if (step === 'timeline') args.push('--timeline-only');
+    if (step === 'enhance') {
+      if (enhancing.has(scene.dir)) return res.status(409).json({ error: 'Enhancement is already running for this clip.' });
+      enhancing.add(scene.dir);
+    }
+  }
   const child = spawn(PYTHON_BIN, args, { cwd: ROOT_DIR });
   let stdout = '';
   let stderr = '';
+  let spawnError;
   child.stdout.on('data', (d) => { stdout += d.toString(); });
   child.stderr.on('data', (d) => { stderr += d.toString(); });
+  child.on('error', (error) => { spawnError = error.message; });
 
   child.on('close', (code) => {
+    if (step === 'enhance') enhancing.delete(scene.dir);
     const status = code === 0 ? 'completed' : 'warning';
-    const message = (stdout || stderr || `Exited with code ${code}`).trim();
+    let message = (spawnError || stdout || stderr || `Exited with code ${code}`).trim();
+    if (['detect', 'timeline', 'enhance'].includes(step)) {
+      try {
+        const result = JSON.parse(stdout.trim().split('\n').at(-1));
+        if (!result.ok) message = result.error;
+        else if (step === 'timeline') message = `Rebuilt analysis for ${result.timeline_samples} frames.`;
+        else if (step === 'enhance') message = `Enhanced ${result.frames} frames using ${result.method}.`;
+        else message = `YOLOv8 found ${result.roads_detected} road surface candidates and ${result.buildings_detected} building candidates.`;
+      } catch {
+        message = (spawnError || stderr || stdout || message).trim();
+      }
+    }
     db.prepare('INSERT INTO pipeline_runs (step, status, message, created_at) VALUES (?, ?, ?, ?)').run(
       step,
       status,
@@ -371,71 +509,27 @@ app.get('/api/drone/videos', requireAuth, (_req, res) => {
           return { name: f, sizeBytes: stat.size, uploadedAt: stat.mtime.toISOString() };
         })
     : [];
-  res.json({ videos: files });
+  res.json({ videos: [...listClips(), ...files] });
 });
 
-// Upload a drone/survey video, extract keyframes, and run CV stitching + detection
-app.post('/api/drone/upload-video', requireAuth, uploadVideo.single('video'), (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ error: 'No video file uploaded.' });
+app.post('/api/drone/upload-video', requireAuth, uploadVideo.single('video'), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'No video file uploaded.' });
+  const fps = Number(req.body?.fps ?? 1.5);
+  if (!Number.isFinite(fps) || fps < 0.5 || fps > 5 || !/\.(mp4|mov|avi|mkv|webm)$/i.test(req.file.filename)) {
+    await fs.promises.rm(req.file.path, { force: true }).catch(() => {});
+    return res.status(400).json({ error: 'Choose a supported video and a keyframe rate between 0.5 and 5 FPS.' });
   }
-  const fps = Number(req.body?.fps) || 1.5;
-  const ingestScript = path.join(PIPELINE_DIR, 'video_ingest.py');
-  const analyzeScript = path.join(PIPELINE_DIR, 'video_analyze.py');
-
-  const child = spawn(PYTHON_BIN, [ingestScript, '--video', req.file.path, '--fps', String(fps)], {
-    cwd: ROOT_DIR,
-  });
-
-  let stdout = '';
-  let stderr = '';
-  child.stdout.on('data', (d) => { stdout += d.toString(); });
-  child.stderr.on('data', (d) => { stderr += d.toString(); });
-
-  child.on('close', (code) => {
-    let ingestParsed = null;
-    try {
-      const lines = stdout.trim().split('\n');
-      ingestParsed = JSON.parse(lines[lines.length - 1]);
-    } catch {
-      ingestParsed = { ok: code === 0, output: (stdout || stderr).trim() };
-    }
-
-    if (!ingestParsed.ok) {
-      return res.json({ file: req.file.filename, sizeBytes: req.file.size, ...ingestParsed });
-    }
-
-    // Automatically stitch & run CV detection + timeline on extracted keyframes & video
-    const analyzer = spawn(PYTHON_BIN, [analyzeScript, '--source', req.file.originalname, '--video', req.file.path], {
-      cwd: ROOT_DIR,
-    });
-    let aOut = '';
-    let aErr = '';
-    analyzer.stdout.on('data', (d) => { aOut += d.toString(); });
-    analyzer.stderr.on('data', (d) => { aErr += d.toString(); });
-
-    analyzer.on('close', (aCode) => {
-      let analyzeParsed = {};
-      try {
-        const lines = aOut.trim().split('\n');
-        analyzeParsed = JSON.parse(lines[lines.length - 1]);
-      } catch {
-        analyzeParsed = { analyze_error: (aOut || aErr).trim(), analyze_code: aCode };
-      }
-      db.prepare('INSERT INTO pipeline_runs (step, status, message, created_at) VALUES (?, ?, ?, ?)').run(
-        'video_ingest_and_analyze',
-        analyzeParsed.ok ? 'completed' : 'warning',
-        JSON.stringify({ ...ingestParsed, ...analyzeParsed }).slice(0, 1000),
-        new Date().toISOString()
-      );
-      res.json({
-        file: req.file.filename,
-        sizeBytes: req.file.size,
-        ...ingestParsed,
-        ...analyzeParsed,
-      });
-    });
-  });
+  let result;
+  try {
+    result = await saveClip(req.file, fps, PYTHON_BIN, PIPELINE_DIR);
+  } catch (error) {
+    console.error('Drone clip analysis failed:', String(error.stderr || error.message).slice(-1500));
+    return res.status(422).json({ ok: false, error: 'The clip could not be analyzed. Check Python and OpenCV or try an H.264 MP4.' });
+  }
+  db.prepare('INSERT INTO pipeline_runs (step, status, message, created_at) VALUES (?, ?, ?, ?)').run(
+    'video_ingest_and_analyze', 'completed', JSON.stringify(result).slice(0, 1000), new Date().toISOString()
+  );
+  res.status(201).json(result);
 });
 
 // Live drone connection endpoints
@@ -470,10 +564,11 @@ app.post('/api/drone/capture-frame', requireAuth, (req, res) => {
   }
   const base64Data = imageDataUrl.split(',')[1];
   const filename = `live_drone_${Date.now()}.jpg`;
-  const outPath = path.join(DRONE_DIR, filename);
+  const imageDir = req.analyzerScene.imageDir;
+  const outPath = path.join(imageDir, filename);
   fs.writeFileSync(outPath, Buffer.from(base64Data, 'base64'));
   const totalImages = fs
-    .readdirSync(DRONE_DIR)
+    .readdirSync(imageDir)
     .filter((f) => /\.(jpe?g|png|tif?f)$/i.test(f)).length;
   res.status(201).json({ filename, totalImages });
 });

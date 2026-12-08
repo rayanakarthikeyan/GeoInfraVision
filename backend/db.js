@@ -60,6 +60,10 @@ if (!db.pragma('table_info(sessions)').some((column) => column.name === 'user_id
   db.exec('ALTER TABLE sessions ADD COLUMN user_id INTEGER REFERENCES users(id)');
 }
 
+if (!db.pragma('table_info(review_logs)').some((column) => column.name === 'clip_id')) {
+  db.exec('ALTER TABLE review_logs ADD COLUMN clip_id TEXT');
+}
+
 function hashPassword(password, salt) {
   return crypto.scryptSync(password, salt, 64).toString('hex');
 }

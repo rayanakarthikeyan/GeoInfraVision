@@ -11,8 +11,12 @@ data/geohex.db
 data/geohex.db-wal
 data/geohex.db-shm
 data/surveys/
+data/analyzer_clips/
+data/maintenance/
 data/drone_videos/*
 data/drone_images/*
+data/geojson/yolov8_detections.json
+data/geojson/.yolov8-*.tmp
 !data/drone_videos/.gitkeep
 !data/drone_images/.gitkeep
 
@@ -21,6 +25,7 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+models/
 
 # OS & Editor
 .DS_Store

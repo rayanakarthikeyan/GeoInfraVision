@@ -203,6 +203,58 @@ button:disabled {
   gap: 12px;
 }
 
+.analyzer-clip-picker {
+  max-width: min(260px, 24vw);
+  padding: 6px 9px;
+  border: 1px solid #334155;
+  border-radius: 7px;
+  background: #1e293b;
+  color: #f8fafc;
+  font: inherit;
+  font-size: 12px;
+}
+
+.analyzer-notes p {
+  margin: 0 0 8px;
+  color: #334155;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.analyzer-notes ul {
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+
+.analyzer-notes li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  align-items: start;
+  margin: 6px 0;
+  color: #334155;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.analyzer-notes button {
+  padding: 2px 5px;
+  border: 1px solid #bfdbfe;
+  border-radius: 5px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  cursor: pointer;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.analyzer-notes .analyzer-note-limits {
+  margin-bottom: 0;
+  color: #475569;
+  font-size: 12px;
+}
+
 .brand-title {
   font-size: 18px;
   font-weight: 800;

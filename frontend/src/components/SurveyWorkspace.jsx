@@ -75,7 +75,7 @@ function Dashboard({ projects, admin, viewer, onOpen, onNew }) {
   );
 }
 
-export default function SurveyWorkspace({ session, onSignOut, onOpenAnalyzer }) {
+export default function SurveyWorkspace({ session, onSignOut, onOpenAnalyzer, onOpenMaintenance }) {
   const admin = session.access === 'admin';
   const viewer = session.access === 'viewer';
   const [screen, setScreen] = useState('dashboard');
@@ -203,6 +203,7 @@ export default function SurveyWorkspace({ session, onSignOut, onOpenAnalyzer }) 
         </button>
         <div className="survey-header-actions">
           {admin && <button className="survey-header-button" disabled={busy} onClick={onOpenAnalyzer}><Film size={16} /> Video analyzer</button>}
+          {session.access !== 'viewer' && <button className="survey-header-button" disabled={busy} onClick={onOpenMaintenance}>Maintenance</button>}
           <span className="survey-user-name">{session.name}</span>
           <button className="survey-header-button" disabled={busy} onClick={onSignOut}><LogOut size={16} /> Sign out</button>
         </div>

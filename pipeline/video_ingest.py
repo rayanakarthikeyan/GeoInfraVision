@@ -121,9 +121,11 @@ def main():
     parser.add_argument("--video", required=True, help="Path to local video file")
     parser.add_argument("--fps", type=float, default=1.5, help="Frames per second to extract")
     parser.add_argument("--max-frames", type=int, default=60)
+    parser.add_argument("--data-dir", default=os.path.join(BASE_DIR, "data"))
     args = parser.parse_args()
 
-    res = extract_frames(args.video, fps=args.fps, max_frames=args.max_frames)
+    res = extract_frames(args.video, fps=args.fps, max_frames=args.max_frames,
+                         images_dir=os.path.join(args.data_dir, "drone_images"))
     print(json.dumps(res))
     sys.exit(0 if res.get("ok") else 1)
 

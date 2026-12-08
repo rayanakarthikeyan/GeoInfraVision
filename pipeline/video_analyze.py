@@ -1,11 +1,11 @@
 """
-GeoHex (GeoInfraVision) — High-Accuracy Local Municipal Video & Live Frame CV Analyzer
+GeoHex (GeoInfraVision) — Local Municipal Video & Live Frame CV Analyzer
 Works across diverse video types (oblique drone, top-down nadir drone, street-level survey):
 1. Automatic Horizon / Sky Detection (adapts between nadir top-down vs oblique/street-level)
 2. CLAHE Lighting Normalization + Adaptive Median Canny Thresholds
-3. Buildings & Estimated Floors (solidity/rectangularity filtering + horizontal slab/window peak analysis)
+3. Structure candidates with nested facade details suppressed
 4. Roads & Road Type (low-texture ground corridor segmentation -> Asphalt, Concrete, Unpaved/Dirt)
-5. Road Damages (Morphological Black-Hat pothole/crack detector — immune to broad tree/building shadows)
+5. Possible surface defects from morphological black-hat filtering
 6. Electrical Wires (thin-line cross-profile check in upper/mid frame)
 7. Vegetation (HSV green/olive canopy %) & Lake/River Water Bodies (hue + low-texture smoothness check)
 """
@@ -15,14 +15,15 @@ import glob
 import json
 import os
 import sys
+from itertools import pairwise
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import cv2
 import numpy as np
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-IMAGES_DIR = os.path.join(BASE_DIR, "data", "drone_images")
-ORTHO_DIR = os.path.join(BASE_DIR, "data", "orthomosaics")
-GEOJSON_DIR = os.path.join(BASE_DIR, "data", "geojson")
+DEFAULT_DATA_DIR = os.path.join(BASE_DIR, "data")
 
 
 def auto_canny(gray: np.ndarray, sigma: float = 0.33) -> np.ndarray:
@@ -61,28 +62,52 @@ def detect_sky_horizon(hsv: np.ndarray, edges: np.ndarray, h: int, w: int) -> tu
     return True, min(int(h * 0.45), horizon_y)
 
 
-def estimate_building_floors(gray_roi: np.ndarray, bh: int, bw: int) -> int:
-    """Estimate story count from horizontal slab/window bands inside a building ROI."""
-    if bh < 40 or bw < 30:
-        return 1
-    gy = cv2.Sobel(gray_roi, cv2.CV_32F, 0, 1, ksize=3)
-    row_energy = np.mean(np.abs(gy), axis=1)
-    # Smooth 1D energy signal to suppress noise
-    k = max(3, (bh // 25) | 1)
-    row_smooth = np.convolve(row_energy, np.ones(k) / k, mode="same")
-    if np.max(row_smooth) < 4:
-        return max(1, min(6, round(bh / 85)))
+def find_structure_candidates(edges: np.ndarray, hsv: np.ndarray, sky_cutoff: int) -> list[dict]:
+    """Keep larger structure-shaped regions and suppress nested facade details."""
+    h, w = edges.shape
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (max(5, round(w * 0.012)) | 1,
+                                                         max(7, round(h * 0.026)) | 1))
+    closed = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel)
+    contours, _ = cv2.findContours(closed, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    candidates = []
+    for contour in contours:
+        hull = cv2.convexHull(contour)
+        area = cv2.contourArea(hull)
+        x, y, bw, bh = cv2.boundingRect(hull)
+        if not w * 0.095 <= bw <= w * 0.54 or not h * 0.19 <= bh <= h * 0.83:
+            continue
+        if area < w * h * 0.022 or area / (bw * bh) < 0.52 or not 0.34 <= bw / bh <= 3.3:
+            continue
+        if y + bh * 0.45 < sky_cutoff:
+            continue
+        roi = hsv[y:y + bh, x:x + bw]
+        green = ((26 <= roi[:, :, 0]) & (roi[:, :, 0] <= 86) & (roi[:, :, 1] > 32)).mean()
+        if green > 0.32:
+            continue
+        candidates.append((x, y, bw, bh))
 
-    thresh = np.mean(row_smooth) + 0.55 * np.std(row_smooth)
-    min_sep = max(18, int(bh * 0.13))
-    peaks = 0
-    last_y = -min_sep
-    for y in range(len(row_smooth)):
-        if row_smooth[y] > thresh and (y - last_y) >= min_sep:
-            peaks += 1
-            last_y = y
-    floors = max(1, min(10, peaks // 2 if peaks >= 4 else max(1, round(bh / 90))))
-    return int(floors)
+    kept = []
+    for x, y, bw, bh in sorted(candidates, key=lambda box: box[2] * box[3], reverse=True):
+        for sx, sy, sw, sh in kept:
+            overlap_w = max(0, min(x + bw, sx + sw) - max(x, sx))
+            overlap_h = max(0, min(y + bh, sy + sh) - max(y, sy))
+            if overlap_w * overlap_h >= 0.45 * bw * bh:
+                break
+        else:
+            kept.append((x, y, bw, bh))
+
+    return [
+        structure_box(i, (x, y, x + bw, y + bh), "Structure candidate", "CV")
+        for i, (x, y, bw, bh) in enumerate(sorted(kept), start=1)
+    ]
+
+
+def structure_box(index, bounds, label, prefix):
+    x1, y1, x2, y2 = bounds
+    return {
+        "id": f"{prefix}-{index:02d}", "x": x1, "y": y1, "w": x2 - x1, "h": y2 - y1,
+        "type": label, "polygon": [[x1, y1], [x2, y1], [x2, y2], [x1, y2]],
+    }
 
 
 def analyze_single_frame(img: np.ndarray) -> dict:
@@ -104,75 +129,7 @@ def analyze_single_frame(img: np.ndarray) -> dict:
     has_sky, horizon_y = detect_sky_horizon(hsv, edges, h, w)
     sky_cutoff = int(horizon_y * 0.85) if has_sky else 0
 
-    # --- 1. BUILDINGS & ESTIMATED FLOORS ---
-    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
-    closed = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel, iterations=2)
-    contours, _ = cv2.findContours(closed, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-
-    min_area = (w * h) * 0.007
-    max_area = (w * h) * 0.30
-    scored = []
-    for cnt in contours:
-        hull = cv2.convexHull(cnt)
-        area = cv2.contourArea(hull)
-        if min_area <= area <= max_area:
-            x, y, bw, bh = cv2.boundingRect(hull)
-            rect_area = max(1, bw * bh)
-            extent = area / rect_area
-            # Architectural structures have reasonable rectangularity/solidity
-            if extent >= 0.42:
-                scored.append((area, hull, (x, y, bw, bh)))
-
-    buildings = []
-    seen_boxes = []
-    b_idx = 0
-    for area, hull, (x, y, bw, bh) in sorted(scored, key=lambda t: t[0], reverse=True):
-        if (has_sky and y + bh * 0.45 < sky_cutoff) or bw > w * 0.68 or bh < 38 or bw < 35:
-            continue
-
-        # Exclude vegetation clusters
-        roi_hsv = hsv[y : y + bh, x : x + bw]
-        green_ratio = float(
-            np.mean((roi_hsv[:, :, 0] >= 26) & (roi_hsv[:, :, 0] <= 86) & (roi_hsv[:, :, 1] > 32))
-        )
-        if green_ratio > 0.42:
-            continue
-
-        duplicate = False
-        for sx, sy, sw, sh in seen_boxes:
-            ix1, iy1 = max(x, sx), max(y, sy)
-            ix2, iy2 = min(x + bw, sx + sw), min(y + bh, sy + sh)
-            if ix2 > ix1 and iy2 > iy1:
-                inter = (ix2 - ix1) * (iy2 - iy1)
-                union = bw * bh + sw * sh - inter
-                if inter / max(union, 1) > 0.38:
-                    duplicate = True
-                    break
-        if duplicate:
-            continue
-        seen_boxes.append((x, y, bw, bh))
-
-        peri = cv2.arcLength(hull, True)
-        approx = cv2.approxPolyDP(hull, 0.03 * peri, True)
-        if len(approx) < 4:
-            continue
-
-        floors = estimate_building_floors(gray[y : y + bh, x : x + bw], bh, bw) if has_sky else 1
-        b_idx += 1
-        conf = round(min(0.96, 0.74 + (area / max_area) * 0.45), 2)
-        buildings.append({
-            "id": f"BLD-{b_idx:02d}",
-            "x": round(float(x), 1),
-            "y": round(float(y), 1),
-            "w": round(float(bw), 1),
-            "h": round(float(bh), 1),
-            "floors": floors,
-            "confidence": conf,
-            "type": f"~{floors}-Floor Building" if (has_sky and floors > 1) else "Building / Structure",
-            "polygon": [[float(pt[0][0]), float(pt[0][1])] for pt in approx],
-        })
-        if b_idx >= 18:
-            break
+    buildings = find_structure_candidates(edges, hsv, sky_cutoff)
 
     # --- 2. VEGETATION DETECTION (HSV Green & Olive Canopy) ---
     veg_mask = (
@@ -300,12 +257,12 @@ def analyze_single_frame(img: np.ndarray) -> dict:
 
     return {
         "buildings": buildings,
+        "building_source": "structure_candidates",
         "roads": roads,
         "wires": wires,
         "municipal_summary": {
             "scene_mode": "Oblique / Street" if has_sky else "Top-Down Aerial",
             "building_count": len(buildings),
-            "max_floors": max((b["floors"] for b in buildings), default=0),
             "road_available": len(roads) > 0,
             "road_type": road_type,
             "road_damage": road_damage_status,
@@ -358,7 +315,23 @@ def stitch_or_composite(images: list[np.ndarray]) -> tuple[np.ndarray, str]:
     return np.vstack([np.hstack([resized[0], resized[1]]), np.hstack([resized[2], resized[3]])]), "2x2 Keyframe Composite"
 
 
-def build_video_timeline(video_path: str, interval_sec: float = 0.5) -> dict:
+def reviewed_structures(timestamp, review):
+    """Use reviewed anchor boxes or interpolate inside the same frontage view."""
+    for series in review:
+        for anchor in series:
+            if abs(timestamp - anchor["time_sec"]) < 0.04:
+                return anchor["boxes"], "reviewed_frontage"
+        for left, right in pairwise(series):
+            if not left["time_sec"] < timestamp < right["time_sec"] or len(left["boxes"]) != len(right["boxes"]):
+                continue
+            ratio = (timestamp - left["time_sec"]) / (right["time_sec"] - left["time_sec"])
+            boxes = [[round(a + ratio * (b - a), 1) for a, b in zip(start, end, strict=True)]
+                     for start, end in zip(left["boxes"], right["boxes"], strict=True)]
+            return boxes, "interpolated_frontage"
+    return None, None
+
+
+def build_video_timeline(video_path: str, interval_sec: float = 0.5, reviewed=None) -> dict:
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         return {"duration_sec": 0, "width": 0, "height": 0, "samples": []}
@@ -367,6 +340,7 @@ def build_video_timeline(video_path: str, interval_sec: float = 0.5) -> dict:
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
     vw = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
     vh = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    reviewed = reviewed["series"] if reviewed and reviewed["frame_size"] == [vw, vh] else []
     step = max(1, int(round(native_fps * interval_sec)))
 
     samples = []
@@ -384,6 +358,12 @@ def build_video_timeline(video_path: str, interval_sec: float = 0.5) -> dict:
         if idx % step == 0:
             t_sec = round(idx / native_fps, 2)
             analysis = analyze_single_frame(frame)
+            boxes, source = reviewed_structures(t_sec, reviewed)
+            if source:
+                analysis["buildings"] = [structure_box(i, box, "Visible frontage group", "FRONT")
+                                         for i, box in enumerate(boxes, start=1)]
+                analysis["building_source"] = source
+                analysis["municipal_summary"]["building_count"] = len(boxes)
             samples.append({
                 "time_sec": t_sec,
                 "frame_idx": idx,
@@ -398,18 +378,43 @@ def build_video_timeline(video_path: str, interval_sec: float = 0.5) -> dict:
         "total_frames": total_frames,
         "width": vw,
         "height": vh,
+        "building_analysis_version": 2,
         "samples": samples,
     }
 
 
-def analyze_images(source_name: str = "Uploaded Video", video_path: str | None = None) -> dict:
-    os.makedirs(ORTHO_DIR, exist_ok=True)
-    os.makedirs(GEOJSON_DIR, exist_ok=True)
+def write_video_timeline(video_path, data_dir):
+    review = None
+    review_path = Path(data_dir) / "reviewed_buildings.json"
+    if video_path and review_path.is_file():
+        record = json.loads(review_path.read_text(encoding="utf-8"))
+        if record.get("video_file") == os.path.basename(video_path):
+            review = record
+    timeline = build_video_timeline(video_path, reviewed=review) if video_path else {
+        "duration_sec": 0, "width": 0, "height": 0, "building_analysis_version": 2, "samples": [],
+    }
+    if video_path and not timeline["samples"]:
+        raise ValueError("Could not decode any sampled video frames.")
+    layer_dir = Path(data_dir) / "geojson"
+    layer_dir.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=layer_dir, delete=False) as tmp:
+        json.dump(timeline, tmp)
+    os.replace(tmp.name, layer_dir / "video_timeline.json")
+    return timeline
+
+
+def analyze_images(source_name: str = "Uploaded Video", video_path: str | None = None,
+                   data_dir: str = DEFAULT_DATA_DIR) -> dict:
+    images_dir = os.path.join(data_dir, "drone_images")
+    ortho_dir = os.path.join(data_dir, "orthomosaics")
+    layer_dir = os.path.join(data_dir, "geojson")
+    os.makedirs(ortho_dir, exist_ok=True)
+    os.makedirs(layer_dir, exist_ok=True)
 
     paths = sorted(
-        glob.glob(os.path.join(IMAGES_DIR, "*.jpg"))
-        + glob.glob(os.path.join(IMAGES_DIR, "*.jpeg"))
-        + glob.glob(os.path.join(IMAGES_DIR, "*.png"))
+        glob.glob(os.path.join(images_dir, "*.jpg"))
+        + glob.glob(os.path.join(images_dir, "*.jpeg"))
+        + glob.glob(os.path.join(images_dir, "*.png"))
     )
     if not paths:
         return {"ok": False, "error": "No keyframes found in data/drone_images/."}
@@ -421,8 +426,11 @@ def analyze_images(source_name: str = "Uploaded Video", video_path: str | None =
     canvas_img, stitch_method = stitch_or_composite(imgs)
     h, w = canvas_img.shape[:2]
 
-    out_img_path = os.path.join(ORTHO_DIR, "ward_orthomosaic.png")
-    cv2.imwrite(out_img_path, canvas_img)
+    out_img_path = os.path.join(ortho_dir, "ward_orthomosaic.png")
+    encoded, png = cv2.imencode(".png", canvas_img)
+    if not encoded:
+        return {"ok": False, "error": "Could not encode the panorama."}
+    png.tofile(out_img_path)
 
     pano_analysis = analyze_single_frame(canvas_img)
 
@@ -432,8 +440,6 @@ def analyze_images(source_name: str = "Uploaded Video", video_path: str | None =
             "properties": {
                 "id": b["id"],
                 "structure_type": b["type"],
-                "floors": b["floors"],
-                "confidence": b["confidence"],
                 "source": "cv_municipal_detector",
                 "review_status": "pending",
             },
@@ -464,17 +470,13 @@ def analyze_images(source_name: str = "Uploaded Video", video_path: str | None =
         for r in pano_analysis["roads"]
     ]
 
-    with open(os.path.join(GEOJSON_DIR, "buildings.geojson"), "w", encoding="utf-8") as f:
+    with open(os.path.join(layer_dir, "buildings.geojson"), "w", encoding="utf-8") as f:
         json.dump({"type": "FeatureCollection", "features": b_features}, f, indent=2)
 
-    with open(os.path.join(GEOJSON_DIR, "roads.geojson"), "w", encoding="utf-8") as f:
+    with open(os.path.join(layer_dir, "roads.geojson"), "w", encoding="utf-8") as f:
         json.dump({"type": "FeatureCollection", "features": r_features}, f, indent=2)
 
-    timeline_data = {"duration_sec": 0, "width": 0, "height": 0, "samples": []}
-    if video_path and os.path.exists(video_path):
-        timeline_data = build_video_timeline(video_path, interval_sec=0.5)
-    with open(os.path.join(GEOJSON_DIR, "video_timeline.json"), "w", encoding="utf-8") as f:
-        json.dump(timeline_data, f)
+    timeline_data = write_video_timeline(video_path, data_dir)
 
     meta = {
         "name": source_name,
@@ -491,7 +493,7 @@ def analyze_images(source_name: str = "Uploaded Video", video_path: str | None =
         "municipal_summary": pano_analysis["municipal_summary"],
         "timeline_samples": len(timeline_data.get("samples", [])),
     }
-    with open(os.path.join(ORTHO_DIR, "metadata.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(ortho_dir, "metadata.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
 
     return {"ok": True, **meta}
@@ -502,6 +504,8 @@ def main():
     parser.add_argument("--source", default="Survey Video")
     parser.add_argument("--video", default=None, help="Source video path for timeline analysis")
     parser.add_argument("--frame", default=None, help="Analyze a single live image frame and print JSON")
+    parser.add_argument("--data-dir", default=DEFAULT_DATA_DIR)
+    parser.add_argument("--timeline-only", action="store_true", help="Rebuild the saved video timeline without changing the panorama")
     args = parser.parse_args()
 
     if args.frame:
@@ -513,7 +517,17 @@ def main():
         print(json.dumps({"ok": True, "width": img.shape[1], "height": img.shape[0], **res}))
         sys.exit(0)
 
-    res = analyze_images(source_name=args.source, video_path=args.video)
+    if args.timeline_only:
+        if not args.video:
+            parser.error("--timeline-only requires --video")
+        try:
+            timeline = write_video_timeline(args.video, args.data_dir)
+        except (OSError, ValueError) as error:
+            print(json.dumps({"ok": False, "error": str(error)}))
+            sys.exit(1)
+        res = {"ok": True, "timeline_samples": len(timeline["samples"])}
+    else:
+        res = analyze_images(source_name=args.source, video_path=args.video, data_dir=args.data_dir)
     print(json.dumps(res))
     sys.exit(0 if res.get("ok") else 1)
 

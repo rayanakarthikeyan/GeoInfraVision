@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   ClipboardList,
@@ -18,6 +18,7 @@ import GeoHexMap from './components/GeoHexMap.jsx';
 import LiveVideoPlayer from './components/LiveVideoPlayer.jsx';
 import PipelineModal from './components/PipelineModal.jsx';
 import SurveyWorkspace from './components/SurveyWorkspace.jsx';
+import MaintenanceWorkspace, { CitizenReports } from './components/MaintenanceWorkspace.jsx';
 import {
   buildMunicipalInsights,
   downloadInsightsCSV,
@@ -28,6 +29,14 @@ export default function App() {
   const [session, setSession] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [analyzer, setAnalyzer] = useState(false);
+  const [maintenance, setMaintenance] = useState(false);
+  const [citizen, setCitizen] = useState(() => window.location.hash === '#report');
+
+  useEffect(() => {
+    const route = () => setCitizen(window.location.hash === '#report');
+    window.addEventListener('hashchange', route);
+    return () => window.removeEventListener('hashchange', route);
+  }, []);
 
   useEffect(() => {
     const token = localStorage.getItem('geohex_token');
@@ -60,18 +69,31 @@ export default function App() {
     }
     localStorage.removeItem('geohex_token');
     setAnalyzer(false);
+    setMaintenance(false);
     setSession(null);
   }
 
+  if (citizen) return <CitizenReports />;
   if (!authChecked) return <main className="login-page"><p className="survey-loading">Opening GeoInfraVision…</p></main>;
   if (!session) return <LoginScreen onLogin={handleLogin} />;
   if (analyzer && session.access === 'admin') {
     return <VideoAnalyzer token={session.token} onSignOut={handleLogout} onOpenSurveys={() => setAnalyzer(false)} />;
   }
-  return <SurveyWorkspace session={session} onSignOut={handleLogout} onOpenAnalyzer={() => setAnalyzer(true)} />;
+  if (maintenance) return <MaintenanceWorkspace session={session} onBack={() => setMaintenance(false)} onSignOut={handleLogout} />;
+  return <SurveyWorkspace session={session} onSignOut={handleLogout} onOpenAnalyzer={() => setAnalyzer(true)}
+    onOpenMaintenance={() => setMaintenance(true)} />;
 }
 
 function VideoAnalyzer({ token, onSignOut, onOpenSurveys }) {
+  const [clips, setClips] = useState([]);
+  const [clipId, setClipId] = useState('');
+  const [seekRequest, setSeekRequest] = useState(null);
+  const [useEnhanced, setUseEnhanced] = useState(false);
+  const [enhancing, setEnhancing] = useState(false);
+  const [enhancementMessage, setEnhancementMessage] = useState('');
+  const playerRef = useRef(null);
+  const loadVersion = useRef(0);
+  const clipQuery = clipId ? `?clip=${encodeURIComponent(clipId)}` : '';
   const [orthomosaic, setOrthomosaic] = useState(null);
   const [imageVersion, setImageVersion] = useState(1);
   const [timeline, setTimeline] = useState(null);
@@ -100,17 +122,20 @@ function VideoAnalyzer({ token, onSignOut, onOpenSurveys }) {
 
   const loadAllData = useCallback(async () => {
     if (!token) return;
+    const version = ++loadVersion.current;
+    const current = () => version === loadVersion.current;
     const headers = { Authorization: `Bearer ${token}` };
     const errors = [];
 
     const fetchLayer = async (name, setter) => {
       try {
-        const res = await fetch(`/api/geojson/${name}`, { headers });
+        const res = await fetch(`/api/geojson/${name}${clipQuery}`, { headers });
         if (res.status === 401) {
           onSignOut();
           return;
         }
         const data = await res.json();
+        if (!current()) return;
         if (!res.ok) {
           errors.push(data.error || `Failed to load ${name}.geojson`);
           setter(null);
@@ -123,43 +148,94 @@ function VideoAnalyzer({ token, onSignOut, onOpenSurveys }) {
     };
 
     try {
-      const orthoRes = await fetch('/api/orthomosaic', { headers });
+      const orthoRes = await fetch(`/api/orthomosaic${clipQuery}`, { headers });
       if (orthoRes.status === 401) {
         onSignOut();
         return;
       }
       if (orthoRes.ok) {
         const orthoData = await orthoRes.json();
+        if (!current()) return;
         setOrthomosaic(orthoData);
         setImageVersion((v) => v + 1);
         if (!orthoData.videoUrl) setViewMode('panorama');
+      } else {
+        const data = await orthoRes.json();
+        throw new Error(data.error || 'Could not open the drone clip.');
       }
 
       await Promise.all([
         fetchLayer('roads', setRoads),
         fetchLayer('buildings', setBuildings),
-        fetch('/api/video/timeline', { headers })
+        fetch(`/api/video/timeline${clipQuery}${useEnhanced ? (clipQuery ? '&' : '?') + 'variant=enhanced' : ''}`, { headers })
           .then((r) => (r.ok ? r.json() : null))
           .then((tl) => {
+            if (!current()) return;
             setTimeline(tl);
-            if (tl?.samples?.length) setLiveSample(tl.samples[0]);
+            setLiveSample(tl?.samples?.[0] || null);
           })
           .catch(() => {}),
-        fetch('/api/reviews', { headers })
+        fetch(`/api/reviews${clipQuery}`, { headers })
           .then((r) => (r.ok ? r.json() : { logs: [] }))
-          .then((d) => setReviewLogs(d.logs || []))
+          .then((d) => { if (current()) setReviewLogs(d.logs || []); })
           .catch(() => {}),
       ]);
-    } catch {
-      errors.push('Failed to load scene metadata.');
+    } catch (error) {
+      errors.push(error.message || 'Failed to load scene metadata.');
     } finally {
-      setLayerErrors(errors);
+      if (current()) setLayerErrors(errors);
     }
-  }, [token, onSignOut]);
+  }, [token, onSignOut, clipQuery, useEnhanced]);
 
   useEffect(() => {
     if (token) loadAllData();
+    return () => { loadVersion.current += 1; };
   }, [token, loadAllData]);
+
+  const loadClips = useCallback(async () => {
+    try {
+      const res = await fetch('/api/analyzer/clips', { headers: { Authorization: `Bearer ${token}` } });
+      if (res.ok) setClips((await res.json()).clips || []);
+    } catch {}
+  }, [token]);
+
+  useEffect(() => { loadClips(); }, [loadClips]);
+
+  function selectClip(id) {
+    if (id === clipId) return;
+    loadVersion.current += 1;
+    setClipId(id);
+    setViewMode('video');
+    setOrthomosaic(null);
+    setTimeline(null);
+    setRoads(null);
+    setBuildings(null);
+    setLiveSample(null);
+    setLiveTime(0);
+    setLiveDuration(0);
+    setReviewLogs([]);
+    setLayerErrors([]);
+    setSeekRequest(null);
+    setUseEnhanced(false);
+    setEnhancementMessage('');
+    setPendingReview(null);
+    setManualReviewMode(false);
+  }
+
+  async function enhanceSelectedClip() {
+    setEnhancing(true);
+    setEnhancementMessage('');
+    try {
+      const response = await fetch(`/api/pipeline/run${clipQuery}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ step: 'enhance' }),
+      });
+      const result = await response.json();
+      setEnhancementMessage(result.output || result.error || 'Video enhancement finished.');
+      if (result.ok) await loadAllData();
+    } catch { setEnhancementMessage('The local enhancement request failed.'); }
+    finally { setEnhancing(false); }
+  }
 
   const detectionStats = useMemo(() => {
     const activeBuildings = (buildings?.features || []).filter(
@@ -188,7 +264,7 @@ function VideoAnalyzer({ token, onSignOut, onOpenSurveys }) {
   const submitReviewDecision = async (decision) => {
     if (!pendingReview) return;
     try {
-      const res = await fetch('/api/reviews', {
+      const res = await fetch(`/api/reviews${clipQuery}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -213,7 +289,7 @@ function VideoAnalyzer({ token, onSignOut, onOpenSurveys }) {
   };
 
   const handleExportGeoJSON = async () => {
-    const res = await fetch('/api/export/geojson', {
+    const res = await fetch(`/api/export/geojson${clipQuery}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) return;
@@ -227,7 +303,13 @@ function VideoAnalyzer({ token, onSignOut, onOpenSurveys }) {
   };
 
   const meta = orthomosaic?.metadata;
+  const notes = orthomosaic?.analysisNotes;
+  const enhancement = orthomosaic?.enhancement;
+  const videoUrl = useEnhanced && enhancement ? enhancement.url : orthomosaic?.videoUrl;
   const hasVideo = Boolean(orthomosaic?.videoUrl);
+  const frontage = liveSample?.building_source === 'reviewed_frontage' ||
+    liveSample?.building_source === 'interpolated_frontage';
+  const frameStructures = liveSample?.building_source ? liveSample.buildings || [] : [];
   const municipalInsights = useMemo(
     () => buildMunicipalInsights(meta, timeline?.samples || []),
     [meta, timeline]
@@ -238,7 +320,13 @@ function VideoAnalyzer({ token, onSignOut, onOpenSurveys }) {
       <header className="topbar">
         <div className="topbar-left">
           <span className="brand-title">GeoHex</span>
-          <span className="offline-pill">Local Offline Video &amp; Drone Analyzer</span>
+          {clips.length > 0 ? (
+            <select className="analyzer-clip-picker" aria-label="Drone clip" value={clipId} disabled={enhancing}
+              onChange={(event) => selectClip(event.target.value)}>
+              <option value="">Previous clip / live workspace</option>
+              {clips.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          ) : <span className="offline-pill">Local Offline Video &amp; Drone Analyzer</span>}
           {hasVideo && (
             <div style={{ display: 'flex', gap: 6, marginLeft: 10 }}>
               <button
@@ -249,7 +337,7 @@ function VideoAnalyzer({ token, onSignOut, onOpenSurveys }) {
                 }}
                 onClick={() => setViewMode('video')}
               >
-                <Film size={13} /> Live Video Player
+                <Film size={13} /> Clip analysis
               </button>
               <button
                 className="btn-top"
@@ -285,8 +373,11 @@ function VideoAnalyzer({ token, onSignOut, onOpenSurveys }) {
         <div className="map-pane">
           {viewMode === 'video' && hasVideo ? (
             <LiveVideoPlayer
-              key={orthomosaic.videoUrl}
-              videoUrl={orthomosaic.videoUrl}
+              key={videoUrl}
+              videoUrl={videoUrl}
+              mediaRef={playerRef}
+              seekRequest={seekRequest}
+              clipQuery={clipQuery}
               timeline={timeline}
               showRoads={showRoads}
               showBuildings={showBuildings}
@@ -354,6 +445,43 @@ function VideoAnalyzer({ token, onSignOut, onOpenSurveys }) {
 
         {/* Right: Live Detailings & Detection Inspector */}
         <aside className="side-panel">
+          {hasVideo && <section className="panel-section">
+            <div className="section-title">Video enhancer</div>
+            {enhancement && <p className="panel-caption">{enhancement.method}. Check visual changes against the original.</p>}
+            {enhancement ? <div className="action-row">
+              {[['Original', false], ['Enhanced', true]].map(([label, useCopy]) => <button
+                key={label} className={useCopy === useEnhanced ? 'btn-primary' : 'btn-secondary'}
+                aria-pressed={useCopy === useEnhanced}
+                onClick={() => {
+                  setSeekRequest({ time: playerRef.current?.currentTime ?? liveTime });
+                  setViewMode('video');
+                  setUseEnhanced(useCopy);
+                }}>
+                {label}
+              </button>)}
+            </div> : <button className="btn-primary" disabled={enhancing} onClick={enhanceSelectedClip}>
+              {enhancing ? 'Enhancing and analyzing…' : 'Enhance and analyze'}
+            </button>}
+            {enhancementMessage && <p className="panel-caption" role="status">{enhancementMessage}</p>}
+          </section>}
+          {notes && hasVideo && (
+            <section className="panel-section analyzer-notes">
+              <div className="section-title">Reviewed observations</div>
+              <p>{notes.summary}</p>
+              <ul>
+                {notes.observations.map(({ time_sec, label }) => (
+                  <li key={time_sec}>
+                    <button type="button" onClick={() => {
+                      setViewMode('video');
+                      setSeekRequest({ time: time_sec });
+                    }}>{Math.floor(time_sec / 60)}:{String(Math.floor(time_sec % 60)).padStart(2, '0')}</button>
+                    <span>{label}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="analyzer-note-limits">{notes.limitations}</p>
+            </section>
+          )}
           <div className="panel-section">
             <div className="section-title">Video &amp; Live Drone Input</div>
             <div className="action-row">
@@ -374,19 +502,22 @@ function VideoAnalyzer({ token, onSignOut, onOpenSurveys }) {
           {viewMode === 'video' && hasVideo && (
             <div className="panel-section" style={{ borderColor: '#3b82f6', background: '#eff6ff' }}>
               <div className="section-title" style={{ color: '#1d4ed8' }}>
-                <span>Live Municipal Detailings</span>
+                <span>Frame analysis</span>
                 <span>
                   {liveTime.toFixed(1)}s / {liveDuration.toFixed(1)}s
                 </span>
               </div>
+              <p className="panel-caption">
+                {liveSample?.building_source === 'reviewed_frontage' ? 'Frontage marked on this reviewed frame.' :
+                  frontage ? 'Frontage positions interpolated between reviewed frames.' :
+                    'Automatic screening for structure candidates in this frame.'}
+              </p>
 
               <div className="metrics-grid" style={{ marginBottom: 10 }}>
                 <div className="metric-card">
-                  <div className="metric-label">Buildings (Max Floors)</div>
+                  <div className="metric-label">{frontage ? 'Visible frontage groups' : 'Structure candidates'}</div>
                   <div className="metric-value" style={{ color: '#dc2626', fontSize: 15 }}>
-                    {liveSample?.municipal_summary?.building_count ?? liveSample?.buildings?.length ?? 0}{' '}
-                    {(liveSample?.municipal_summary?.max_floors ?? 0) > 0 &&
-                      `(~${liveSample.municipal_summary.max_floors}F)`}
+                    {liveSample?.building_source ? frameStructures.length : '—'}
                   </div>
                 </div>
                 <div className="metric-card">
@@ -396,7 +527,7 @@ function VideoAnalyzer({ token, onSignOut, onOpenSurveys }) {
                   </div>
                 </div>
                 <div className="metric-card">
-                  <div className="metric-label">Road Damage</div>
+                  <div className="metric-label">Possible road damage</div>
                   <div className="metric-value" style={{ fontSize: 12 }}>
                     {liveSample?.municipal_summary?.road_damage || 'N/A'}
                   </div>
@@ -428,10 +559,10 @@ function VideoAnalyzer({ token, onSignOut, onOpenSurveys }) {
               </div>
 
               <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
-                Frame #{liveSample?.frame_idx ?? 0} Detected Structures
+                Frame #{liveSample?.frame_idx ?? 0} · {frontage ? 'Foreground frontage' : 'Candidate structures'}
               </div>
               <div className="review-log-list" style={{ maxHeight: 120 }}>
-                {(liveSample?.buildings || []).map((b) => (
+                {frameStructures.map((b) => (
                   <div key={b.id} className="review-log-item">
                     <div>
                       <strong style={{ color: '#dc2626' }}>{b.id}</strong> — {b.type}
@@ -439,13 +570,14 @@ function VideoAnalyzer({ token, onSignOut, onOpenSurveys }) {
                         {Math.round(b.w)}×{Math.round(b.h)} px
                       </div>
                     </div>
-                    <span className="decision-pill decision-accept">
-                      {(b.confidence * 100).toFixed(0)}%
-                    </span>
                   </div>
                 ))}
-                {!liveSample?.buildings?.length && (
-                  <div style={{ fontSize: 12, color: '#64748b' }}>No structures in this frame.</div>
+                {!frameStructures.length && (
+                  <div style={{ fontSize: 12, color: '#64748b' }}>
+                    {liveSample && !liveSample.building_source
+                      ? 'Rebuild clip analysis in Stitch & Detect to refresh the building overlay.'
+                      : 'No structure candidates for this frame.'}
+                  </div>
                 )}
               </div>
             </div>
@@ -459,11 +591,12 @@ function VideoAnalyzer({ token, onSignOut, onOpenSurveys }) {
             <div style={{ fontSize: 12, color: '#475569', marginBottom: 10 }}>
               {meta?.stitch_method || 'Ready'} • {meta ? `${meta.width}×${meta.height} px` : '—'} •{' '}
               {orthomosaic?.droneImageCount ?? 0} keyframes
+              {timeline?.samples?.length > 0 && ` • ${timeline.samples.length} analyzed frames`}
             </div>
 
             <div className="metrics-grid">
               <div className="metric-card">
-                <div className="metric-label">Panorama Buildings</div>
+                <div className="metric-label">Panorama building candidates</div>
                 <div className="metric-value">{detectionStats.activeBuildings}</div>
               </div>
               <div className="metric-card">
@@ -629,9 +762,11 @@ function VideoAnalyzer({ token, onSignOut, onOpenSurveys }) {
         <PipelineModal
           token={token}
           orthomosaic={orthomosaic}
+          clipQuery={clipQuery}
           initialTab={modalTab}
           onClose={() => setModalTab(null)}
           onRefreshData={loadAllData}
+          onClipSaved={(id) => { selectClip(id); loadClips(); }}
         />
       )}
     </div>

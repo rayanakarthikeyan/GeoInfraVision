@@ -94,6 +94,24 @@ function writeReport(res, project, survey) {
   );
 }
 
+function renderPdf(python, script, input) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(python, [script], {
+      timeout: 30_000, windowsHide: true, maxBuffer: 8 * megabyte, encoding: 'buffer',
+      env: { ...process.env, PYTHONUTF8: '1' },
+    }, (error, stdout, stderr) => {
+      if (!error) return resolve(stdout);
+      if (error.code === 'ENOENT' || /No module named ['"](?:reportlab|PIL)['"]/.test(String(stderr))) {
+        return reject(new SurveyError(503, 'PDF export requires Python with ReportLab and Pillow installed. Use CSV to download the survey now.'));
+      }
+      console.error('Survey PDF generation failed:', error.message);
+      reject(new SurveyError(500, 'The PDF could not be generated. You can still download the CSV report.'));
+    });
+    child.stdin.on('error', () => {}); // execFile reports failures if the renderer exits before reading its input.
+    child.stdin.end(JSON.stringify(input), 'utf8');
+  });
+}
+
 async function digestFile(file) {
   const hash = createHash('sha256');
   for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
@@ -477,6 +495,27 @@ function surveyRoutes({ requireAuth, pythonBin, pipelineDir }) {
     const { visit, project } = getVisit(req.params.visitId, req.session);
     requireCondition(visit.status === 'approved', 'Approve this survey to download its report.', 409);
     writeReport(res, project, visitDetail(visit, project, true));
+  });
+
+  router.get('/visits/:visitId/report.pdf', async (req, res, next) => {
+    try {
+      const { visit, project } = getVisit(req.params.visitId, req.session);
+      requireCondition(visit.status === 'approved', 'Approve this survey to download its report.', 409);
+      const survey = visitDetail(visit, project, true);
+      const linkedPhotos = new Set(survey.findings.map(({ media_id }) => media_id));
+      const preview = survey.media.find(({ kind }) => kind === 'orthomosaic') ||
+        survey.media.find(({ id, kind }) => kind === 'photo' && linkedPhotos.has(id));
+      const file = preview && findMedia.get(preview.id, visit.id);
+      const pdf = await renderPdf(process.env.GEOHEX_REPORT_PYTHON || pythonBin, path.join(pipelineDir, 'survey_report.py'), {
+        project,
+        survey,
+        preview: file ? { name: file.name, path: path.join(originals, file.filename) } : null,
+      });
+      res.set('Cache-Control', 'private, no-store');
+      res.attachment(`survey-${survey.id}.pdf`).type('application/pdf').send(pdf);
+    } catch (error) {
+      next(error);
+    }
   });
 
   router.use((_req, res) => res.status(404).json({ error: 'Survey endpoint not found.' }));

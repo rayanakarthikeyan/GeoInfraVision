@@ -10,6 +10,9 @@ function formatTime(sec) {
 
 export default function LiveVideoPlayer({
   videoUrl,
+  mediaRef,
+  seekRequest,
+  clipQuery = '',
   timeline,
   showRoads,
   showBuildings,
@@ -17,7 +20,8 @@ export default function LiveVideoPlayer({
   onLiveUpdate,
   onFrameCaptured,
 }) {
-  const videoRef = useRef(null);
+  const localVideoRef = useRef(null);
+  const videoRef = mediaRef || localVideoRef;
   const canvasRef = useRef(null);
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -28,6 +32,11 @@ export default function LiveVideoPlayer({
   const samples = timeline?.samples || [];
   const srcW = timeline?.width || 1280;
   const srcH = timeline?.height || 720;
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (seekRequest && video?.readyState) video.currentTime = Math.min(seekRequest.time, video.duration);
+  }, [seekRequest]);
 
   // Find nearest timeline sample for a given timestamp
   const findNearestSample = (t) => {
@@ -103,25 +112,26 @@ export default function LiveVideoPlayer({
               }
             }
 
-            // Draw Buildings / Structures (Red) + Estimated Floors
-            if (showBuildings && sample.buildings) {
-              for (const b of sample.buildings) {
+            const structures = sample.building_source ? sample.buildings || [] : [];
+            const frontage = sample.building_source === 'reviewed_frontage' ||
+              sample.building_source === 'interpolated_frontage';
+            if (showBuildings) {
+              for (const b of structures) {
                 const bx = offX + b.x * scale;
                 const by = offY + b.y * scale;
                 const bw = b.w * scale;
                 const bh = b.h * scale;
 
-                ctx.fillStyle = 'rgba(239, 68, 68, 0.16)';
+                ctx.fillStyle = frontage ? 'rgba(13, 148, 136, 0.12)' : 'rgba(239, 68, 68, 0.16)';
                 ctx.fillRect(bx, by, bw, bh);
-                ctx.strokeStyle = '#ef4444';
+                ctx.strokeStyle = frontage ? '#0f766e' : '#ef4444';
                 ctx.lineWidth = 2.5;
                 ctx.strokeRect(bx, by, bw, bh);
 
-                const floorTxt = b.floors ? ` • ~${b.floors}F` : '';
-                const label = `${b.id}${floorTxt} (${(b.confidence * 100).toFixed(0)}%)`;
+                const label = b.id;
                 ctx.font = 'bold 11px sans-serif';
                 const tw = ctx.measureText(label).width + 10;
-                ctx.fillStyle = '#dc2626';
+                ctx.fillStyle = frontage ? '#0f766e' : '#dc2626';
                 ctx.fillRect(bx, Math.max(0, by - 18), tw, 18);
                 ctx.fillStyle = '#ffffff';
                 ctx.fillText(label, bx + 5, Math.max(13, by - 5));
@@ -134,7 +144,7 @@ export default function LiveVideoPlayer({
             ctx.fillStyle = '#38bdf8';
             ctx.font = 'bold 12px sans-serif';
             ctx.fillText(
-              `LIVE CV | ${formatTime(video.currentTime)} | ${sample.buildings?.length || 0} Bldgs, ${sample.roads?.length || 0} Paths`,
+              `${formatTime(video.currentTime)} | ${structures.length} ${frontage ? 'frontage groups' : 'structure candidates'}`,
               offX + 18,
               offY + 27
             );
@@ -189,7 +199,7 @@ export default function LiveVideoPlayer({
     c.height = v.videoHeight || 720;
     c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
     const dataUrl = c.toDataURL('image/jpeg', 0.92);
-    const res = await fetch('/api/drone/capture-frame', {
+    const res = await fetch(`/api/drone/capture-frame${clipQuery}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -213,6 +223,7 @@ export default function LiveVideoPlayer({
           playsInline
           loop
           onLoadedMetadata={(e) => {
+            if (seekRequest) e.currentTarget.currentTime = Math.min(seekRequest.time, e.currentTarget.duration);
             setDuration(e.currentTarget.duration || 0);
             handleTimeUpdate();
           }}

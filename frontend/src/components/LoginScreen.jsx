@@ -67,6 +67,7 @@ export default function LoginScreen({ onLogin }) {
             {loading ? 'Verifying...' : 'Open Dashboard'}
           </button>
         </form>
+        <a className="maintenance-back" href="#report">Report a street issue</a>
       </div>
     </div>
   );
